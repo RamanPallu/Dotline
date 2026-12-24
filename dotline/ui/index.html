@@ -308,7 +308,26 @@
           </div>
 
           <div class="card-section">
-            <div class="section-label">3 · Sketch &amp; Paper Cleanup</div>
+            <div class="section-label">3 · AI Shape Fit &amp; Gap Heal</div>
+            <label class="check-row">
+              <input type="checkbox" id="chkPunchAutoShapeFit" checked />
+              <span><strong>Auto-Fit Shape &amp; Heal Gaps</strong> (closes broken curves &amp; smooths circles/lines)</span>
+            </label>
+            <div id="punchShapeFitControls">
+              <div class="slider-row">
+                <div class="slider-head"><span>Max Gap Bridge</span><strong id="valPunchMaxGap">8 px</strong></div>
+                <input type="range" id="rngPunchMaxGap" min="2" max="14" value="8" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><span>Shape Fit &amp; Smooth</span><strong id="valPunchShapeFit">65%</strong></div>
+                <input type="range" id="rngPunchShapeFit" min="0" max="100" value="65" />
+              </div>
+              <div class="opt-note" id="punchShapeFitReport">Ready to heal broken curves &amp; fit contours.</div>
+            </div>
+          </div>
+
+          <div class="card-section">
+            <div class="section-label">4 · Sketch &amp; Paper Cleanup</div>
             <div class="slider-row">
               <div class="slider-head"><span>Line Clarity</span><strong id="valPunchClarity">62%</strong></div>
               <input type="range" id="rngPunchClarity" min="0" max="100" value="62" />

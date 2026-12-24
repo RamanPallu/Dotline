@@ -413,6 +413,9 @@ def create_app() -> Flask:
             cleanliness=float(data.get("cleanliness", 0.55)),
             reduce_hatching=bool(data.get("reduce_hatching", False)),
             invert=bool(data.get("invert", False)),
+            auto_shape_fit=bool(data.get("auto_shape_fit", True)),
+            max_gap_px=int(data.get("max_gap_px", 8)),
+            shape_fit_strength=float(data.get("shape_fit_strength", 0.65)),
         )
         cloth = loom.calculate_cloth(tw, th)
         return jsonify(
@@ -441,6 +444,9 @@ def create_app() -> Flask:
             reduce_hatching=bool(data.get("reduce_hatching", False)),
             invert=bool(data.get("invert", False)),
             ink_color=str(data.get("ink_color", "#111315")),
+            auto_shape_fit=bool(data.get("auto_shape_fit", True)),
+            max_gap_px=int(data.get("max_gap_px", 8)),
+            shape_fit_strength=float(data.get("shape_fit_strength", 0.65)),
         )
         store.put_session(project)
         return jsonify({"project": project.to_api_dict(), "diagnostics": diag})

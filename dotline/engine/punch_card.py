@@ -13,9 +13,12 @@ from typing import Dict, Any, Tuple
 import cv2
 import numpy as np
 
+from dotline.ai.shape_fitter import ShapeFitConfig, SmartCurveShapeFitter
 from dotline.core.loom import LoomSpec
 from dotline.core.project import DotlineProject
 from dotline.engine.line_cleaner import _neighbor_degree, thin_binary_mask
+
+_DEFAULT_SHAPE_FITTER = SmartCurveShapeFitter()
 
 
 def _normalize_paper_lighting(gray: np.ndarray, radius_px: int) -> np.ndarray:
@@ -97,6 +100,9 @@ def extract_single_line_punch_card(
     cleanliness: float = 0.55,         # 0.0..1.0 paper grain & dust removal
     reduce_hatching: bool = False,     # suppress lighter secondary shading/hatching
     invert: bool = False,
+    auto_shape_fit: bool = True,       # AI/ML gap-healing & geometric shape fitting
+    max_gap_px: int = 8,               # max gap distance bridged along curve tangents
+    shape_fit_strength: float = 0.65,  # 0.0..1.0 smooth curve & circle/line fitting
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Convert a drawing/photo into a binary 1-cell single-line Jacquard punch card grid.
 
@@ -174,6 +180,7 @@ def extract_single_line_punch_card(
     # 5. Thin to 1-px skeleton at working resolution OR project cleanly to target card size
     if work_w == tw and work_h == th:
         skel = thin_binary_mask(raw_ink > 0, heal_gaps=False, prune_spurs=1, min_component_size=2)
+        target_norm_paper = norm_paper
     else:
         # Thin at working resolution first so dense strokes separate cleanly, then project to card grid
         work_skel = thin_binary_mask(raw_ink > 0, heal_gaps=False, prune_spurs=1, min_component_size=2)
@@ -187,10 +194,29 @@ def extract_single_line_punch_card(
             proj[ty, tx] = True
             # Re-thin cleanly to strict 1-px graph cells at target Jacquard card dimensions
             skel = thin_binary_mask(proj, heal_gaps=False, prune_spurs=1, min_component_size=1)
+        target_norm_paper = cv2.resize(norm_paper, (tw, th), interpolation=cv2.INTER_AREA)
+
+    # 6. AI/ML Gap-Healing & Geometric Shape Fitting (Single-Line Punch Card specific)
+    gaps_bridged = 0
+    shapes_refined = 0
+    shape_model_id = "none"
+    if auto_shape_fit and np.any(skel):
+        fit_cfg = ShapeFitConfig(
+            enabled=True,
+            max_gap_px=max(2, int(max_gap_px)),
+            fit_strength=float(np.clip(shape_fit_strength, 0.0, 1.0)),
+            snap_circles=True,
+            snap_lines=True,
+        )
+        fit_res = _DEFAULT_SHAPE_FITTER.fit(skel, norm_paper=target_norm_paper, config=fit_cfg)
+        skel = fit_res.skeleton
+        gaps_bridged = fit_res.gaps_bridged
+        shapes_refined = fit_res.shapes_refined
+        shape_model_id = fit_res.model_id
 
     continuous_count = int(np.count_nonzero(skel))
 
-    # 6. Apply Dotted Single-Line perforation mode if requested
+    # 7. Apply Dotted Single-Line perforation mode if requested
     if dot_mode == "dotted_2":
         final_mask = _trace_and_dot_skeleton(skel, stride=2)
     elif dot_mode == "dotted_3":
@@ -208,6 +234,9 @@ def extract_single_line_punch_card(
         "continuous_line_cells": continuous_count,
         "punched_dots": punched_count,
         "punch_density_pct": round((punched_count / max(1, tw * th)) * 100.0, 2),
+        "gaps_bridged": gaps_bridged,
+        "shapes_refined": shapes_refined,
+        "shape_model_id": shape_model_id,
     }
 
 
@@ -223,6 +252,9 @@ def build_punch_card_project(
     reduce_hatching: bool = False,
     invert: bool = False,
     ink_color: str = "#111315",
+    auto_shape_fit: bool = True,
+    max_gap_px: int = 8,
+    shape_fit_strength: float = 0.65,
 ) -> Tuple[DotlineProject, Dict[str, Any]]:
     """Build a binary Single-Line CAD Punch Card DotlineProject."""
     grid, diag = extract_single_line_punch_card(
@@ -234,6 +266,9 @@ def build_punch_card_project(
         cleanliness=cleanliness,
         reduce_hatching=reduce_hatching,
         invert=invert,
+        auto_shape_fit=auto_shape_fit,
+        max_gap_px=max_gap_px,
+        shape_fit_strength=shape_fit_strength,
     )
     palette = ["#FFFFFF", ink_color]
     updated_loom = LoomSpec(

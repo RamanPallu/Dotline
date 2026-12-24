@@ -1078,6 +1078,9 @@ function buildPunchPayload() {
     cleanliness: parseInt($("rngPunchClean").value, 10) / 100,
     reduce_hatching: $("chkPunchReduceHatch").checked,
     invert: $("chkPunchInvert").checked,
+    auto_shape_fit: $("chkPunchAutoShapeFit").checked,
+    max_gap_px: parseInt($("rngPunchMaxGap").value, 10) || 8,
+    shape_fit_strength: parseInt($("rngPunchShapeFit").value, 10) / 100,
     match_cloth_shape: $("chkPunchMatchCloth").checked,
     ink_color: state.punchInkColor,
     loom: getPunchLoom(),
@@ -1087,7 +1090,7 @@ function buildPunchPayload() {
 async function refreshPunchCardPreview() {
   const payload = buildPunchPayload();
   if (!payload.upload_id && !payload.project_id) return;
-  $("punchDimBadge").textContent = "Tracing single-line dots…";
+  $("punchDimBadge").textContent = "Tracing & fitting shapes…";
   try {
     const res = await apiJson("/api/punch-card/preview", {
       method: "POST",
@@ -1100,6 +1103,9 @@ async function refreshPunchCardPreview() {
     state.punchDiag = res.diagnostics;
     const d = res.diagnostics;
     $("punchDimBadge").textContent = `${res.width} × ${res.height} Hooks · ${d.punched_dots.toLocaleString()} Dots (${d.punch_density_pct}%)`;
+    $("punchShapeFitReport").textContent = payload.auto_shape_fit
+      ? `AI Shape Fit: ${d.gaps_bridged} gaps healed · ${d.shapes_refined} curves smoothed`
+      : "AI Shape Fit off (raw traced skeleton).";
     renderPunchCardCanvas();
   } catch (err) {
     $("punchDimBadge").textContent = err.message || "Preview error";
@@ -1345,6 +1351,18 @@ function bindEvents() {
   });
   ["chkPunchReduceHatch", "chkPunchInvert"].forEach((id) => {
     $(id).addEventListener("change", schedulePunchPreview);
+  });
+  $("chkPunchAutoShapeFit").addEventListener("change", (e) => {
+    $("punchShapeFitControls").classList.toggle("hidden", !e.target.checked);
+    schedulePunchPreview();
+  });
+  $("rngPunchMaxGap").addEventListener("input", (e) => {
+    $("valPunchMaxGap").textContent = `${e.target.value} px`;
+    schedulePunchPreview();
+  });
+  $("rngPunchShapeFit").addEventListener("input", (e) => {
+    $("valPunchShapeFit").textContent = `${e.target.value}%`;
+    schedulePunchPreview();
   });
   $("punchInkGroup").addEventListener("click", (e) => {
     const b = e.target.closest(".seg-btn");

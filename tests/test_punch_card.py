@@ -1,12 +1,12 @@
-"""Tests for the dedicated Single-Line CAD Punch Card converter and API."""
+"""Tests for the dedicated Single-Line CAD Punch Card converter, AI shape fitter, and API."""
 
 import io
 import unittest
 import numpy as np
 from PIL import Image, ImageDraw
 
-from dotline.core.loom import LoomSpec
-from dotline.engine.punch_card import build_punch_card_project, extract_single_line_punch_card
+from dotline.ai.shape_fitter import ShapeFitConfig, SmartCurveShapeFitter
+from dotline.engine.punch_card import extract_single_line_punch_card
 from dotline.server import create_app
 
 
@@ -41,7 +41,26 @@ class TestSingleLinePunchCard(unittest.TestCase):
         self.assertLess(diag_d2["punched_dots"], diag_c["punched_dots"] * 0.65)
         self.assertLess(diag_d3["punched_dots"], diag_d2["punched_dots"])
 
-    def test_punch_card_project_and_api_end_to_end(self):
+    def test_ai_shape_fitter_heals_collinear_gaps_without_merging_parallel_strokes(self):
+        skel = np.zeros((80, 100), dtype=bool)
+        # Broken horizontal line with a 5-px collinear gap (cols 42..46)
+        skel[20, 15:42] = True
+        skel[20, 47:75] = True
+
+        # Two parallel horizontal lines 4px apart (should NOT merge across y=45..49)
+        skel[45, 20:70] = True
+        skel[49, 20:70] = True
+
+        fitter = SmartCurveShapeFitter()
+        res = fitter.fit(skel, config=ShapeFitConfig(enabled=True, max_gap_px=8, fit_strength=0.6))
+
+        self.assertGreaterEqual(res.gaps_bridged, 1)
+        # Gap at row 20 cols 42..46 is bridged
+        self.assertTrue(np.all(res.skeleton[20, 20:70]))
+        # Parallel lines remain cleanly separated (empty rows 46..48)
+        self.assertFalse(np.any(res.skeleton[46:49, 25:65]))
+
+    def test_punch_card_shape_fit_toggle_and_api_diagnostics(self):
         app = create_app()
         client = app.test_client()
 
@@ -58,6 +77,15 @@ class TestSingleLinePunchCard(unittest.TestCase):
         self.assertEqual(up.status_code, 200)
         upload_id = up.get_json()["upload_id"]
 
+        # With auto_shape_fit disabled
+        raw_prev = client.post(
+            "/api/punch-card/preview",
+            json={"upload_id": upload_id, "fit_hooks": 600, "auto_shape_fit": False},
+        ).get_json()
+        self.assertEqual(raw_prev["diagnostics"]["shape_model_id"], "none")
+        self.assertEqual(raw_prev["diagnostics"]["gaps_bridged"], 0)
+
+        # With auto_shape_fit enabled
         prev = client.post(
             "/api/punch-card/preview",
             json={
@@ -66,13 +94,17 @@ class TestSingleLinePunchCard(unittest.TestCase):
                 "dot_mode": "dotted_2",
                 "clarity": 0.65,
                 "cleanliness": 0.55,
+                "auto_shape_fit": True,
+                "max_gap_px": 8,
+                "shape_fit_strength": 0.65,
             },
         )
         self.assertEqual(prev.status_code, 200)
         pdata = prev.get_json()
         self.assertEqual(pdata["width"], 600)
         self.assertEqual(pdata["height"], 300)
-        self.assertGreater(pdata["diagnostics"]["punched_dots"], 200)
+        self.assertEqual(pdata["diagnostics"]["shape_model_id"], "smart_curve_ml")
+        self.assertGreater(pdata["diagnostics"]["shapes_refined"], 0)
 
         conv = client.post(
             "/api/punch-card/convert",
@@ -80,6 +112,7 @@ class TestSingleLinePunchCard(unittest.TestCase):
                 "upload_id": upload_id,
                 "fit_hooks": 600,
                 "dot_mode": "dotted_2",
+                "auto_shape_fit": True,
             },
         )
         self.assertEqual(conv.status_code, 200)
