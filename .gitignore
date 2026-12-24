@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# macOS
+.DS_Store
+Dotline.app/
+*.app/
+*.o
+*.dSYM/
+
+# Local runtime & exports
+exports/
+*.log
+.env
+.env.*

@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dotline"
+version = "0.1.0"
+description = "Dotline — Clean, layman-friendly Jacquard Saree CAD Studio with extensible AI image-to-loom architecture"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+  { name = "Ramana Pallu", email = "ramanap88@gmail.com" }
+]
+dependencies = [
+  "Flask>=3.0",
+  "numpy>=1.26",
+  "opencv-python-headless>=4.9",
+  "pillow>=10.0",
+  "scipy>=1.12",
+  "scikit-learn>=1.4",
+]
+
+[project.optional-dependencies]
+ai = [
+  "google-genai>=1.0",
+]
+dev = [
+  "pytest>=8.0",
+]
+
+[project.scripts]
+dotline = "dotline.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["dotline*"]
+
+[tool.setuptools.package-data]
+dotline = ["ui/*", "ui/**/*"]

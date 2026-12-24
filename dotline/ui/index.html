@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dotline — Jacquard Saree CAD Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="brand" id="btnHomeBrand" title="Return to Upload / Start">
+        <div class="brand-mark">
+          <svg width="24" height="24" viewBox="0 0 28 28" fill="none">
+            <rect x="2" y="2" width="24" height="24" rx="7" fill="#0F5132"/>
+            <path d="M8 9H20M8 14H20M8 19H20" stroke="#E5C158" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M11 6V22M17 6V22" stroke="#FAF8F5" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="2.5 3"/>
+            <circle cx="14" cy="14" r="2.6" fill="#DF2424" stroke="#FAF8F5" stroke-width="1.2"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">Dotline</div>
+          <div class="brand-sub">Jacquard Saree Studio</div>
+        </div>
+      </div>
+
+      <!-- Layman 3-Step Pill Stepper -->
+      <nav class="stepper" aria-label="Workflow steps">
+        <button class="step-pill active" data-step="upload" id="stepBtnUpload">
+          <span class="step-num">1</span> Upload Design
+        </button>
+        <span class="step-sep">›</span>
+        <button class="step-pill" data-step="setup" id="stepBtnSetup" disabled>
+          <span class="step-num">2</span> Loom Setup
+        </button>
+        <span class="step-sep">›</span>
+        <button class="step-pill" data-step="studio" id="stepBtnStudio" disabled>
+          <span class="step-num">3</span> Studio & Export
+        </button>
+      </nav>
+
+      <!-- Studio Quick Actions -->
+      <div class="topbar-actions" id="studioTopActions">
+        <div class="project-badge" id="projectNameWrap" title="Click to rename design">
+          <input type="text" id="projectNameInput" class="project-name-input" value="Saree Design" />
+        </div>
+        <div class="icon-group">
+          <button class="btn-icon" id="btnUndo" title="Undo (Cmd/Ctrl + Z)" disabled>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+          </button>
+          <button class="btn-icon" id="btnRedo" title="Redo (Cmd/Ctrl + Shift + Z)" disabled>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"/></svg>
+          </button>
+        </div>
+
+        <div class="segmented" id="viewModeGroup" title="How cells appear on screen">
+          <button class="seg-btn active" data-view="square">Square Grid</button>
+          <button class="seg-btn" data-view="woven">As Woven</button>
+          <button class="seg-btn" data-view="cloth">Cloth Look</button>
+        </div>
+
+        <button class="btn-ghost" id="btnToggleRepeat" title="Preview seamless 2×2 tile seams">
+          2×2 Repeat
+        </button>
+
+        <button class="btn-primary" id="btnOpenExport">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Export
+        </button>
+      </div>
+    </header>
+
+    <!-- SCREEN 1: UPLOAD -->
+    <main class="view active" id="viewUpload">
+      <div class="upload-hero">
+        <div class="hero-copy">
+          <span class="pill-badge">Photo · Hand Sketch · Jacquard CAD</span>
+          <h1>Turn any saree photo or sketch into a loom-ready Jacquard file</h1>
+          <p>Clean outlines, automatic EPI/PPI density matching, seamless Jaal filling, and one-click <code>.bmp</code>, <code>.jpg</code>, <code>.wif</code>, and <code>.ep</code> export — without cluttered CAD menus.</p>
+        </div>
+
+        <div class="dropzone" id="dropzone">
+          <input type="file" id="fileInput" accept=".png,.jpg,.jpeg,.bmp,.webp,.tif,.tiff,.gif,.wif,.ep,.dotline" hidden />
+          <div class="drop-icon">
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M20 16.58A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 4 15.25"/><rect x="4" y="17" width="16" height="4" rx="1.5"/></svg>
+          </div>
+          <div class="drop-title">Drop your saree image, sketch, or CAD file here</div>
+          <div class="drop-sub">Supports JPG, PNG, Indexed BMP, WIF, Electronic Card (.ep), or .dotline projects</div>
+          <div class="drop-actions">
+            <button class="btn-primary btn-lg" id="btnBrowseFile">Choose File</button>
+            <button class="btn-secondary btn-lg" id="btnNewBlank">Start Blank Loom Grid</button>
+          </div>
+        </div>
+
+        <div class="samples-section">
+          <div class="samples-header">
+            <h3>Or try a built-in saree starter</h3>
+            <span>Click any card to inspect the full photo-to-loom workflow</span>
+          </div>
+          <div class="samples-grid" id="samplesGrid"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- SCREEN 2: LOOM SETUP -->
+    <main class="view" id="viewSetup">
+      <div class="setup-layout">
+        <section class="setup-preview-stage">
+          <div class="stage-toolbar">
+            <div class="segmented" id="setupPreviewTabs">
+              <button class="seg-btn" data-tab="original">Original Photo</button>
+              <button class="seg-btn active" data-tab="drawing">Clean Drawing</button>
+              <button class="seg-btn" data-tab="brocade">Loom Preview</button>
+            </div>
+            <div class="dim-pill" id="setupDimBadge">Preparing preview...</div>
+          </div>
+          <div class="stage-canvas-wrap">
+            <img id="setupPreviewImg" alt="Saree preview" />
+          </div>
+          <div class="stage-footer-tip" id="setupWeaveTip">
+            Tip: At 192 EPI × 60 PPI, each woven cell is taller than wide. Keep "Match Cloth Shape" enabled so motifs never stretch on the loom.
+          </div>
+        </section>
+
+        <aside class="setup-inspector">
+          <div class="card-section">
+            <div class="section-label">1 · Source Type</div>
+            <div class="segmented full" id="setupSourceKind">
+              <button class="seg-btn active" data-kind="saree_photo">Saree Photo</button>
+              <button class="seg-btn" data-kind="sketch">Sketch</button>
+              <button class="seg-btn" data-kind="cad_grid">CAD File</button>
+            </div>
+          </div>
+
+          <div class="card-section" id="setupExtractionGroup">
+            <div class="section-label">2 · Drawing & Line Cleanup</div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Motif Detail</span><strong id="valDetail">55%</strong></div>
+              <input type="range" id="rngDetail" min="0" max="100" value="55" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Remove Silk Texture</span><strong id="valClean">55%</strong></div>
+              <input type="range" id="rngClean" min="0" max="100" value="55" />
+            </div>
+            <div class="toggle-row">
+              <label class="check-pill"><input type="checkbox" id="chkAutoPolish" /> <span>1-px Outline Polish</span></label>
+              <label class="check-pill"><input type="checkbox" id="chkInvert" /> <span>Invert</span></label>
+            </div>
+            <div class="section-sub-label">Output Style</div>
+            <div class="segmented full" id="setupStyleTabs">
+              <button class="seg-btn active" data-style="brocade_solid">Brocade Solid</button>
+              <button class="seg-btn" data-style="line_sketch">1-px Lines</button>
+              <button class="seg-btn" data-style="multi_color">Multi-Color</button>
+            </div>
+            <div class="color-count-row hidden" id="setupColorCountRow">
+              <span>Weave Colors:</span>
+              <div class="segmented" id="setupColorCount">
+                <button class="seg-btn active" data-c="2">2</button>
+                <button class="seg-btn" data-c="3">3</button>
+                <button class="seg-btn" data-c="4">4</button>
+                <button class="seg-btn" data-c="6">6</button>
+                <button class="seg-btn" data-c="8">8</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-section">
+            <div class="section-label">3 · Loom Density & Width</div>
+            <select id="setupPresetSelect" class="input-select"></select>
+            <div class="triple-inputs">
+              <label>
+                <span>EPI (Warp)</span>
+                <input type="number" id="inpEpi" value="192" min="10" max="600" step="1" />
+              </label>
+              <label>
+                <span>PPI (Weft)</span>
+                <input type="number" id="inpPpi" value="60" min="10" max="600" step="1" />
+              </label>
+              <label>
+                <span>Width (in)</span>
+                <input type="number" id="inpWidthIn" value="7" min="0.5" max="60" step="0.25" />
+              </label>
+            </div>
+            <label class="check-row">
+              <input type="checkbox" id="chkMatchClothShape" checked />
+              <span>Match Cloth Shape (Weave-as-seen)</span>
+            </label>
+            <label class="check-row hidden" id="rowKeepExactCad">
+              <input type="checkbox" id="chkKeepExactCad" checked />
+              <span>Keep original CAD pixel dimensions</span>
+            </label>
+          </div>
+
+          <div class="setup-cta-wrap">
+            <button class="btn-primary btn-block btn-lg" id="btnConvertToLoom">
+              Convert to Loom Grid →
+            </button>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- SCREEN 3: STUDIO & EXPORT -->
+    <main class="view" id="viewStudio">
+      <div class="studio-layout">
+        <!-- Left Compact Floating Tool Dock -->
+        <aside class="tool-dock" id="toolDock">
+          <button class="tool-btn active" data-tool="pencil" title="Pencil (B) — Right-click or click dot for Snap-to-Shape">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            <span class="tool-badge" id="pencilSnapBadge" title="Snap to Shape active">S</span>
+          </button>
+          <button class="tool-btn" data-tool="eraser" title="Eraser (E)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+          </button>
+          <button class="tool-btn" data-tool="fill" title="Bucket Fill (F)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>
+          </button>
+          <button class="tool-btn" data-tool="replace" title="Replace Color (Q) — Swap clicked color across region or canvas">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+          </button>
+          <button class="tool-btn" data-tool="eyedropper" title="Pick Color (I)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+          </button>
+          <div class="dock-sep"></div>
+          <button class="tool-btn" id="btnSymmetryMode" title="Symmetry Drawing (M): Off / Horizontal / Vertical / 4-Way">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18"/><path d="m8 7-5 5 5 5V7Z"/><path d="m16 7 5 5-5 5V7Z"/></svg>
+            <span class="tool-badge hidden" id="symBadge">H</span>
+          </button>
+          <button class="tool-btn" data-tool="pan" title="Pan Canvas (H or hold Space)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0"/><path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+          </button>
+          <button class="tool-btn" id="btnPencilPropsToggle" title="Brush Size & Snap-to-Shape Settings">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+
+          <!-- Floating Pencil / Replace Properties Popover -->
+          <div class="tool-popover hidden" id="pencilPopover">
+            <div class="pop-header">
+              <strong>Brush & Snap Options</strong>
+              <button class="pop-close" id="btnClosePopover">×</button>
+            </div>
+            <div class="pop-row">
+              <span>Pen Size</span>
+              <div class="stepper-mini">
+                <button id="btnBrushMinus">−</button>
+                <strong id="valBrushSize">1</strong>
+                <button id="btnBrushPlus">+</button>
+              </div>
+            </div>
+            <div class="pop-row">
+              <span>Tip Shape</span>
+              <div class="segmented" id="brushShapeGroup">
+                <button class="seg-btn active" data-shape="square">Square</button>
+                <button class="seg-btn" data-shape="round">Round</button>
+              </div>
+            </div>
+            <label class="check-row">
+              <input type="checkbox" id="chkSnapToShape" checked />
+              <span><strong>Snap to Shape</strong> (pause at stroke end for Line, Box, Diamond, or Circle)</span>
+            </label>
+            <div class="pop-row">
+              <span>Replace Scope</span>
+              <div class="segmented" id="replaceScopeGroup">
+                <button class="seg-btn active" data-scope="connected">Connected</button>
+                <button class="seg-btn" data-scope="canvas">All Canvas</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Center High-FPS Loom Grid Canvas -->
+        <section class="canvas-stage" id="canvasStage">
+          <div class="ruler-corner">E\P</div>
+          <canvas class="ruler-top" id="rulerTop"></canvas>
+          <canvas class="ruler-left" id="rulerLeft"></canvas>
+          <div class="canvas-viewport" id="canvasViewport">
+            <canvas id="loomCanvas"></canvas>
+            <img id="clothOverlayImg" class="cloth-overlay hidden" alt="Woven cloth simulation" />
+          </div>
+
+          <!-- Toast Banner for Snap / Optimizations -->
+          <div class="canvas-toast hidden" id="canvasToast"></div>
+
+          <!-- Bottom Floating Status Pill -->
+          <div class="canvas-statusbar">
+            <span id="statusCoords">End 0, Pick 0</span>
+            <span class="dot">·</span>
+            <span id="statusGridSize">0 × 0 cells</span>
+            <span class="dot">·</span>
+            <span id="statusToolHint">Pencil · Draw & pause to snap</span>
+            <div class="zoom-controls">
+              <button id="btnZoomOut" title="Zoom Out">−</button>
+              <span id="statusZoom">100%</span>
+              <button id="btnZoomIn" title="Zoom In">+</button>
+              <button id="btnZoomFit" title="Fit to Screen">Fit</button>
+              <label class="grid-toggle" title="Toggle cell grid lines when zoomed in">
+                <input type="checkbox" id="chkShowGrid" checked /> Grid
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Clean 3-Tab Inspector -->
+        <aside class="studio-inspector">
+          <div class="inspector-tabs">
+            <button class="insp-tab active" data-tab="palette">Colors</button>
+            <button class="insp-tab" data-tab="optimize">Optimize</button>
+            <button class="insp-tab" data-tab="info">Loom Info</button>
+          </div>
+
+          <!-- Tab 1: Palette -->
+          <div class="insp-pane active" id="panePalette">
+            <div class="active-colors-card">
+              <div class="color-wells">
+                <div class="well-wrap">
+                  <div class="well primary" id="wellPrimary" title="Primary Brush Color (Left Click)"></div>
+                  <span>Draw</span>
+                </div>
+                <button class="btn-swap-colors" id="btnSwapColors" title="Swap Draw & Background Color">⇄</button>
+                <div class="well-wrap">
+                  <div class="well secondary" id="wellSecondary" title="Background / Eraser Color (Right Click)"></div>
+                  <span>Ground</span>
+                </div>
+              </div>
+              <div class="quick-pal-presets">
+                <select id="selPalettePreset" class="input-select sm"></select>
+              </div>
+            </div>
+
+            <div class="palette-list" id="paletteList"></div>
+
+            <div class="palette-footer">
+              <button class="btn-secondary btn-sm btn-block" id="btnMergeRareColors">
+                Merge Stray Colors (&lt; 0.5%) into Ground
+              </button>
+            </div>
+          </div>
+
+          <!-- Tab 2: Optimize -->
+          <div class="insp-pane" id="paneOptimize">
+            <div class="opt-card">
+              <div class="opt-title">1-px Outline Polish</div>
+              <p>Strips fuzzy anti-aliased fringes and thins thick outlines into crisp single-pixel loom strokes.</p>
+              <div class="opt-actions">
+                <button class="btn-primary btn-sm" id="btnCleanLines">Polish to 1-px Lines</button>
+                <button class="btn-secondary btn-sm" id="btnDespeckle">Remove Dust Dots</button>
+              </div>
+            </div>
+
+            <div class="opt-card">
+              <div class="opt-title">Jaal / Dense Ground Filler</div>
+              <p>Extracts sub-motifs from your design and fills empty ground seamlessly with wrap-around check.</p>
+              <button class="btn-primary btn-sm btn-block" id="btnOpenJaalModal">Open Jaal Motif Filler…</button>
+            </div>
+
+            <div class="opt-card">
+              <div class="opt-title">Jacquard Float Guard</div>
+              <p>Detects long snag-prone thread floats and inserts clean satin/twill stitches inside solid shapes.</p>
+              <div class="opt-inline">
+                <label>Max Float <input type="number" id="inpMaxFloat" value="10" min="4" max="40" /></label>
+                <select id="selBindWeave" class="input-select sm">
+                  <option value="satin_8">8-End Satin</option>
+                  <option value="satin_5">5-End Satin</option>
+                  <option value="twill_2x2">Twill Bind</option>
+                </select>
+              </div>
+              <div class="opt-actions">
+                <button class="btn-secondary btn-sm" id="btnCheckFloats">Check Floats</button>
+                <button class="btn-primary btn-sm" id="btnBindFloats">Auto-Bind</button>
+              </div>
+              <div class="opt-note hidden" id="floatReportText"></div>
+            </div>
+
+            <div class="opt-card">
+              <div class="opt-title">Loom Size & Layout</div>
+              <div class="opt-grid-2">
+                <button class="btn-secondary btn-sm" id="btnOpenResizeModal">Resize for Loom…</button>
+                <button class="btn-secondary btn-sm" data-op="mirror_h" id="btnMirrorH">Mirror Border ↔</button>
+                <button class="btn-secondary btn-sm" data-op="flip_h" id="btnFlipH">Flip Horizontal</button>
+                <button class="btn-secondary btn-sm" data-op="rot90" id="btnRot90">Rotate 90°</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Loom Info -->
+          <div class="insp-pane" id="paneInfo">
+            <div class="info-grid" id="loomInfoGrid"></div>
+            <div class="opt-card">
+              <div class="opt-title">Edit Loom Density</div>
+              <div class="triple-inputs">
+                <label><span>EPI</span><input type="number" id="infoEpi" min="10" max="600" /></label>
+                <label><span>PPI</span><input type="number" id="infoPpi" min="10" max="600" /></label>
+                <label><span>Hooks</span><input type="number" id="infoHooks" min="100" max="20000" /></label>
+              </div>
+              <button class="btn-secondary btn-sm btn-block" id="btnUpdateLoomMeta">Update Loom Specs</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL: JAAL / DENSE MOTIF FILLER -->
+  <div class="modal-backdrop hidden" id="modalJaal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3>Jaal / Dense Ground Filler</h3>
+          <span class="modal-sub">Automatically extracts motifs and fills open ground seamlessly</span>
+        </div>
+        <button class="modal-close" data-close="modalJaal">×</button>
+      </div>
+      <div class="modal-body jaal-body">
+        <div class="jaal-controls">
+          <div class="slider-row">
+            <div class="slider-head"><span>Min Spacing Gap</span><strong id="valJaalGap">4 px</strong></div>
+            <input type="range" id="rngJaalGap" min="1" max="20" value="4" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>Ground Fill Density</span><strong id="valJaalFill">45%</strong></div>
+            <input type="range" id="rngJaalFill" min="10" max="85" value="45" />
+          </div>
+          <div class="pop-row">
+            <span>Rotation</span>
+            <div class="segmented" id="jaalRotGroup">
+              <button class="seg-btn" data-rot="none">None</button>
+              <button class="seg-btn" data-rot="90">90°</button>
+              <button class="seg-btn active" data-rot="any">Any Turn</button>
+            </div>
+          </div>
+          <label class="check-row"><input type="checkbox" id="chkJaalOrange" checked /><span>Show new copies in orange</span></label>
+          <label class="check-row"><input type="checkbox" id="chkJaalTile2x2" /><span>Tiled 2 × 2 (check the seams)</span></label>
+
+          <div class="section-sub-label">Extracted Sub-Motifs (<span id="jaalMotifCount">0</span>)</div>
+          <div class="jaal-motif-tray" id="jaalMotifTray"></div>
+
+          <div class="jaal-stats" id="jaalStatsText">Click Generate Preview to pack motifs…</div>
+          <div class="opt-actions">
+            <button class="btn-secondary btn-sm" id="btnJaalShuffle">Shuffle Layout</button>
+            <button class="btn-primary btn-sm" id="btnJaalPreview">Generate Preview</button>
+          </div>
+        </div>
+        <div class="jaal-preview-pane">
+          <canvas id="jaalPreviewCanvas"></canvas>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-ghost" data-close="modalJaal">Cancel</button>
+        <button class="btn-primary" id="btnJaalApply">Apply to Loom Grid</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: LOOM RESIZE -->
+  <div class="modal-backdrop hidden" id="modalResize">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h3>Resize Design for Loom</h3>
+          <span class="modal-sub">Adjust Warp Ends × Weft Picks with weave-ready precision</span>
+        </div>
+        <button class="modal-close" data-close="modalResize">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="triple-inputs">
+          <label><span>Width (Ends)</span><input type="number" id="resWidth" min="8" max="4096" /></label>
+          <label><span>Height (Picks)</span><input type="number" id="resHeight" min="8" max="4096" /></label>
+          <label><span>Cloth Size</span><input type="text" id="resClothReadout" readonly /></label>
+        </div>
+        <div class="chip-row" id="resizeSmartChips"></div>
+        <div class="section-sub-label">Resampling Method</div>
+        <div class="method-cards" id="resizeMethodGroup">
+          <label class="method-card active">
+            <input type="radio" name="resizeMethod" value="weave_ready" checked />
+            <div>
+              <strong>Weave-Ready Solid</strong>
+              <span>Sharpest edges with zero anti-aliased blurring or merged shapes.</span>
+            </div>
+          </label>
+          <label class="method-card">
+            <input type="radio" name="resizeMethod" value="miniature" />
+            <div>
+              <strong>Miniature (1-px Outlines)</strong>
+              <span>Keeps every outline stroke intact and redraws cleanly at 1 pixel.</span>
+            </div>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-ghost" data-close="modalResize">Cancel</button>
+        <button class="btn-primary" id="btnApplyResize">Apply Resize</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: EXPORT -->
+  <div class="modal-backdrop hidden" id="modalExport">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3>Export Loom & Design Files</h3>
+          <span class="modal-sub" id="exportSubTitle">Choose .bmp, .jpg, or Jacquard-specific CAD formats</span>
+        </div>
+        <button class="modal-close" data-close="modalExport">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="export-options-bar">
+          <label class="check-pill"><input type="checkbox" id="chkExportTrueDensity" checked /> <span>True Cloth Shape (EPI/PPI) for JPG & SVG</span></label>
+          <label class="check-pill"><input type="checkbox" id="chkExportWeaveTex" checked /> <span>Realistic Silk Weave Texture for JPG</span></label>
+        </div>
+        <div class="export-grid" id="exportFormatGrid"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
