@@ -770,6 +770,62 @@ function floodFillAt(sx, sy, targetColor, replaceEntireCanvas = false) {
   }
 }
 
+function rasterizeSnappedSpec(spec, colorIdx) {
+  if (!state.preStrokeGrid || !spec) return;
+  state.grid = state.preStrokeGrid.slice();
+  const plotLine = (x0, y0, x1, y1) => drawBresenham(Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1), colorIdx);
+
+  if (spec.shape === "line") {
+    let [x1, y1] = spec.p1;
+    if (state.shiftDown) {
+      const dx = x1 - spec.p0[0];
+      const dy = y1 - spec.p0[1];
+      const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+      const len = Math.hypot(dx, dy);
+      x1 = spec.p0[0] + Math.cos(ang) * len;
+      y1 = spec.p0[1] + Math.sin(ang) * len;
+    }
+    plotLine(spec.p0[0], spec.p0[1], x1, y1);
+    return;
+  }
+
+  let rx = Math.max(1, spec.rx);
+  let ry = Math.max(1, spec.ry);
+  if (state.shiftDown) {
+    const s = Math.max(rx, ry);
+    rx = s;
+    ry = s;
+  }
+  const x0 = Math.round(spec.cx - rx);
+  const y0 = Math.round(spec.cy - ry);
+  const x1 = Math.round(spec.cx + rx);
+  const y1 = Math.round(spec.cy + ry);
+
+  if (spec.shape === "box") {
+    plotLine(x0, y0, x1, y0);
+    plotLine(x1, y0, x1, y1);
+    plotLine(x1, y1, x0, y1);
+    plotLine(x0, y1, x0, y0);
+  } else if (spec.shape === "diamond") {
+    const cx = Math.round(spec.cx);
+    const cy = Math.round(spec.cy);
+    plotLine(cx, y0, x1, cy);
+    plotLine(x1, cy, cx, y1);
+    plotLine(cx, y1, x0, cy);
+    plotLine(x0, cy, cx, y0);
+  } else {
+    const steps = Math.max(40, Math.round(2 * Math.PI * Math.max(rx, ry) * 2.5));
+    let prev = null;
+    for (let i = 0; i <= steps; i++) {
+      const th = (2 * Math.PI * i) / steps;
+      const px = Math.round(spec.cx + rx * Math.cos(th));
+      const py = Math.round(spec.cy + ry * Math.sin(th));
+      if (prev) plotLine(prev[0], prev[1], px, py);
+      prev = [px, py];
+    }
+  }
+}
+
 async function triggerSnapToShape(colorIdx) {
   if (!state.snapToShape || state.tool !== "pencil" || state.strokePoints.length < 5) return;
   try {
@@ -783,14 +839,11 @@ async function triggerSnapToShape(colorIdx) {
     });
     if (!state.preStrokeGrid) return;
     state.lastStrokeRaw = state.grid.slice();
-    state.grid = state.preStrokeGrid.slice();
-    for (const [px, py] of res.pixels) {
-      stampBrushAt(px, py, colorIdx, state.grid);
-    }
     state.snappedSpec = res.spec;
+    rasterizeSnappedSpec(state.snappedSpec, colorIdx);
     renderStudio();
     const labelMap = { line: "Line", box: "Box", diamond: "Diamond", circle: "Circle" };
-    showToast(`Snapped to ${labelMap[res.spec.shape] || res.spec.shape} (Cmd+Z restores hand stroke)`);
+    showToast(`Snapped to ${labelMap[res.spec.shape] || res.spec.shape} — drag to size, Shift = round, Cmd+Z = hand stroke`);
   } catch (err) {
     console.warn("Snap error", err);
   }
@@ -1276,16 +1329,26 @@ function bindEvents() {
         $("statusCoords").textContent = `End ${cell.x + 1}, Pick ${cell.y + 1}`;
       }
       if (state.isDrawing) {
-        const last = state.strokePoints[state.strokePoints.length - 1];
         const colorIdx = state.tool === "eraser" ? state.secondaryIdx : state.primaryIdx;
-        if (!last || last[0] !== cell.x || last[1] !== cell.y) {
-          if (last) drawBresenham(last[0], last[1], cell.x, cell.y, colorIdx);
-          else stampBrushAt(cell.x, cell.y, colorIdx);
-          state.strokePoints.push([cell.x, cell.y]);
+        if (state.snappedSpec) {
+          if (state.snappedSpec.shape === "line") {
+            state.snappedSpec.p1 = [cell.x, cell.y];
+          } else {
+            state.snappedSpec.rx = Math.max(1, Math.abs(cell.x - state.snappedSpec.cx));
+            state.snappedSpec.ry = Math.max(1, Math.abs(cell.y - state.snappedSpec.cy));
+          }
+          rasterizeSnappedSpec(state.snappedSpec, colorIdx);
+        } else {
+          const last = state.strokePoints[state.strokePoints.length - 1];
+          if (!last || last[0] !== cell.x || last[1] !== cell.y) {
+            if (last) drawBresenham(last[0], last[1], cell.x, cell.y, colorIdx);
+            else stampBrushAt(cell.x, cell.y, colorIdx);
+            state.strokePoints.push([cell.x, cell.y]);
 
-          clearTimeout(state.snapTimer);
-          if (state.snapToShape && state.tool === "pencil") {
-            state.snapTimer = setTimeout(() => triggerSnapToShape(colorIdx), 420);
+            clearTimeout(state.snapTimer);
+            if (state.snapToShape && state.tool === "pencil") {
+              state.snapTimer = setTimeout(() => triggerSnapToShape(colorIdx), 420);
+            }
           }
         }
       }
@@ -1329,6 +1392,10 @@ function bindEvents() {
   // Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
     state.shiftDown = e.shiftKey;
+    if (state.isDrawing && state.snappedSpec) {
+      rasterizeSnappedSpec(state.snappedSpec, state.primaryIdx);
+      renderStudio();
+    }
     if (e.target.matches("input, select, textarea")) return;
     if (e.code === "Space") state.spaceDown = true;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
