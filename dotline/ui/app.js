@@ -56,6 +56,17 @@ const state = {
   jaalSeed: 42,
   jaalPreviewGrid: null,
   jaalNewMask: null,
+
+  // Dedicated Single-Line CAD Punch Card state
+  openPunchCardOnUpload: false,
+  punchSourceMode: "upload", // "upload" | "project"
+  punchViewTab: "single",    // "single" | "compare"
+  punchZoom: "fit",          // "fit" | "1" | "2" | "4"
+  punchInkColor: "#111315",
+  punchGrid: null,
+  punchWidth: 600,
+  punchHeight: 300,
+  punchDiag: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -93,11 +104,15 @@ async function apiJson(url, opts = {}) {
 
 /* ==================== NAVIGATION ==================== */
 function setStep(step) {
-  ["upload", "setup", "studio"].forEach((s) => {
-    const view = $("view" + s[0].toUpperCase() + s.slice(1));
-    const btn = $("stepBtn" + s[0].toUpperCase() + s.slice(1));
-    view.classList.toggle("active", s === step);
-    btn.classList.toggle("active", s === step);
+  const stepMap = {
+    upload: ["viewUpload", "stepBtnUpload"],
+    setup: ["viewSetup", "stepBtnSetup"],
+    punchcard: ["viewPunchCard", "stepBtnPunchCard"],
+    studio: ["viewStudio", "stepBtnStudio"],
+  };
+  Object.entries(stepMap).forEach(([key, [viewId, btnId]]) => {
+    $(viewId).classList.toggle("active", key === step);
+    $(btnId).classList.toggle("active", key === step);
   });
   $("studioTopActions").classList.toggle("visible", step === "studio");
   if (step === "studio") {
@@ -105,6 +120,8 @@ function setStep(step) {
       resizeCanvasViewport();
       renderStudio();
     });
+  } else if (step === "punchcard") {
+    requestAnimationFrame(() => renderPunchCardCanvas());
   }
 }
 
@@ -182,12 +199,20 @@ function handleUploadResponse(res) {
   };
 
   $("stepBtnSetup").disabled = false;
+  $("stepBtnPunchCard").disabled = false;
   setActiveSegmented($("setupSourceKind"), "kind", state.sourceKind);
   if (res.suggested_preset_id) {
     $("setupPresetSelect").value = res.suggested_preset_id;
     applyPresetToSetup(res.suggested_preset_id);
   }
   updateSetupVisibility();
+
+  if (state.openPunchCardOnUpload) {
+    state.openPunchCardOnUpload = false;
+    enterPunchCardMode("upload");
+    return;
+  }
+
   setStep("setup");
   refreshExtractPreview();
 }
@@ -300,6 +325,7 @@ function loadProject(proj, preserveView = false) {
   }
   state.floatOverlayMask = null;
   $("stepBtnStudio").disabled = false;
+  $("stepBtnPunchCard").disabled = false;
   $("projectNameInput").value = proj.name;
   $("btnUndo").disabled = false;
   $("btnRedo").disabled = false;
@@ -990,6 +1016,184 @@ function renderJaalPreviewCanvas() {
   }
 }
 
+/* ==================== SINGLE-LINE CAD PUNCH CARD ==================== */
+function getPunchSourceAspect() {
+  if (state.punchSourceMode === "upload" && state.uploadInfo) {
+    return { w: state.uploadInfo.width, h: state.uploadInfo.height, orig: state.uploadInfo.original_b64 };
+  }
+  if (state.project) {
+    return { w: state.project.width, h: state.project.height, orig: null };
+  }
+  return { w: 600, h: 300, orig: null };
+}
+
+function getPunchLoom() {
+  const [epi, ppi] = ($("punchLoomDensity").value || "100,100").split(",").map(Number);
+  return { epi: epi || 100, ppi: ppi || 100, preset_id: "custom" };
+}
+
+function syncPunchDimensionsFromPreset() {
+  const src = getPunchSourceAspect();
+  const presetVal = $("punchHookPreset").value;
+  if (presetVal === "custom") return;
+
+  const hooks = parseInt(presetVal, 10);
+  const w = hooks > 0 ? hooks : src.w;
+  const loom = getPunchLoom();
+  const matchCloth = $("chkPunchMatchCloth").checked;
+  const h = matchCloth
+    ? Math.max(16, Math.round(w * (src.h / Math.max(1, src.w)) * (loom.ppi / loom.epi)))
+    : Math.max(16, Math.round(w * (src.h / Math.max(1, src.w))));
+  $("inpPunchW").value = w;
+  $("inpPunchH").value = h;
+}
+
+let punchDebounce = null;
+function schedulePunchPreview() {
+  clearTimeout(punchDebounce);
+  punchDebounce = setTimeout(refreshPunchCardPreview, 160);
+}
+
+function enterPunchCardMode(mode = "upload") {
+  state.punchSourceMode = mode;
+  $("stepBtnPunchCard").disabled = false;
+  const src = getPunchSourceAspect();
+  if (src.orig) {
+    $("punchOrigImg").src = src.orig;
+  }
+  syncPunchDimensionsFromPreset();
+  setStep("punchcard");
+  refreshPunchCardPreview();
+}
+
+function buildPunchPayload() {
+  const dotMode = document.querySelector('input[name="punchDotMode"]:checked')?.value || "dotted_2";
+  return {
+    upload_id: state.punchSourceMode === "upload" ? state.uploadId : null,
+    project_id: state.punchSourceMode === "project" && state.project ? state.project.project_id : null,
+    target_width: parseInt($("inpPunchW").value, 10) || 600,
+    target_height: parseInt($("inpPunchH").value, 10) || 300,
+    dot_mode: dotMode,
+    clarity: parseInt($("rngPunchClarity").value, 10) / 100,
+    cleanliness: parseInt($("rngPunchClean").value, 10) / 100,
+    reduce_hatching: $("chkPunchReduceHatch").checked,
+    invert: $("chkPunchInvert").checked,
+    match_cloth_shape: $("chkPunchMatchCloth").checked,
+    ink_color: state.punchInkColor,
+    loom: getPunchLoom(),
+  };
+}
+
+async function refreshPunchCardPreview() {
+  const payload = buildPunchPayload();
+  if (!payload.upload_id && !payload.project_id) return;
+  $("punchDimBadge").textContent = "Tracing single-line dots…";
+  try {
+    const res = await apiJson("/api/punch-card/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    state.punchWidth = res.width;
+    state.punchHeight = res.height;
+    state.punchGrid = b64ToUint8(res.grid_b64);
+    state.punchDiag = res.diagnostics;
+    const d = res.diagnostics;
+    $("punchDimBadge").textContent = `${res.width} × ${res.height} Hooks · ${d.punched_dots.toLocaleString()} Dots (${d.punch_density_pct}%)`;
+    renderPunchCardCanvas();
+  } catch (err) {
+    $("punchDimBadge").textContent = err.message || "Preview error";
+  }
+}
+
+function renderPunchCardCanvas() {
+  if (!state.punchGrid) return;
+  const w = state.punchWidth;
+  const h = state.punchHeight;
+  const canvas = $("punchCardCanvas");
+  const scrollWrap = $("punchOutputScroll");
+  const rect = scrollWrap.getBoundingClientRect();
+
+  const [ir, ig, ib] = hexToRgbTuple(state.punchInkColor);
+
+  // Build 1:1 offscreen bitmap
+  const tmp = document.createElement("canvas");
+  tmp.width = w;
+  tmp.height = h;
+  const tctx = tmp.getContext("2d");
+  const imgData = tctx.createImageData(w, h);
+  for (let i = 0; i < state.punchGrid.length; i++) {
+    const p = i * 4;
+    if (state.punchGrid[i] > 0) {
+      imgData.data[p] = ir;
+      imgData.data[p + 1] = ig;
+      imgData.data[p + 2] = ib;
+      imgData.data[p + 3] = 255;
+    } else {
+      imgData.data[p] = 255;
+      imgData.data[p + 1] = 255;
+      imgData.data[p + 2] = 255;
+      imgData.data[p + 3] = 255;
+    }
+  }
+  tctx.putImageData(imgData, 0, 0);
+
+  let scale = 1;
+  if (state.punchZoom === "fit") {
+    const availW = Math.max(240, rect.width - 28);
+    const availH = Math.max(200, rect.height - 28);
+    scale = Math.max(0.5, Math.min(availW / w, availH / h));
+  } else {
+    scale = parseFloat(state.punchZoom) || 2;
+  }
+
+  const dispW = Math.max(16, Math.round(w * scale));
+  const dispH = Math.max(16, Math.round(h * scale));
+  canvas.width = dispW;
+  canvas.height = dispH;
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillRect(0, 0, dispW, dispH);
+  ctx.drawImage(tmp, 0, 0, dispW, dispH);
+
+  // Optional punch-card cell grid overlay when zoomed >= 3px per cell
+  if ($("chkPunchGridLines").checked && scale >= 3) {
+    ctx.beginPath();
+    ctx.strokeStyle = "rgba(15, 81, 50, 0.16)";
+    ctx.lineWidth = 0.7;
+    for (let x = 0; x <= w; x++) {
+      const sx = x * scale;
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, dispH);
+    }
+    for (let y = 0; y <= h; y++) {
+      const sy = y * scale;
+      ctx.moveTo(0, sy);
+      ctx.lineTo(dispW, sy);
+    }
+    ctx.stroke();
+  }
+}
+
+async function convertAndExportPunchCard(formatId, openInStudio = false) {
+  const payload = buildPunchPayload();
+  if (!payload.upload_id && !payload.project_id) return;
+  const res = await apiJson("/api/punch-card/convert", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  loadProject(res.project);
+  if (openInStudio) {
+    setStep("studio");
+    fitCanvasToViewport();
+    showToast("Single-Line Punch Card opened in Studio!");
+    return;
+  }
+  await downloadFormat(formatId);
+}
+
 /* ==================== EXPORT MODAL & DOWNLOAD ==================== */
 function openExportModal() {
   if (!state.project) return;
@@ -1075,10 +1279,85 @@ function bindEvents() {
   $("btnHomeBrand").addEventListener("click", () => setStep("upload"));
   $("stepBtnUpload").addEventListener("click", () => setStep("upload"));
   $("stepBtnSetup").addEventListener("click", () => !($("stepBtnSetup").disabled) && setStep("setup"));
+  $("stepBtnPunchCard").addEventListener("click", () => !($("stepBtnPunchCard").disabled) && setStep("punchcard"));
   $("stepBtnStudio").addEventListener("click", () => !($("stepBtnStudio").disabled) && setStep("studio"));
 
   // File Drop & Browse
-  $("btnBrowseFile").addEventListener("click", () => $("fileInput").click());
+  $("btnBrowseFile").addEventListener("click", () => {
+    state.openPunchCardOnUpload = false;
+    $("fileInput").click();
+  });
+  $("btnUploadPunchCard").addEventListener("click", () => {
+    state.openPunchCardOnUpload = true;
+    $("fileInput").click();
+  });
+  $("btnSwitchToPunchCard").addEventListener("click", () => enterPunchCardMode("upload"));
+  $("btnOpenPunchFromStudio").addEventListener("click", async () => {
+    await syncProjectToBackend(false);
+    enterPunchCardMode("project");
+  });
+
+  // Dedicated Single-Line Punch Card controls
+  $("punchViewTabs").addEventListener("click", (e) => {
+    const b = e.target.closest(".seg-btn");
+    if (!b) return;
+    state.punchViewTab = b.dataset.ptab;
+    setActiveSegmented($("punchViewTabs"), "ptab", state.punchViewTab);
+    $("punchOrigWrap").classList.toggle("hidden", state.punchViewTab !== "compare");
+    requestAnimationFrame(() => renderPunchCardCanvas());
+  });
+  $("punchZoomGroup").addEventListener("click", (e) => {
+    const b = e.target.closest(".seg-btn");
+    if (!b) return;
+    state.punchZoom = b.dataset.pz;
+    setActiveSegmented($("punchZoomGroup"), "pz", state.punchZoom);
+    renderPunchCardCanvas();
+  });
+  $("chkPunchGridLines").addEventListener("change", () => renderPunchCardCanvas());
+  document.querySelectorAll('input[name="punchDotMode"]').forEach((r) => {
+    r.addEventListener("change", schedulePunchPreview);
+  });
+  $("punchHookPreset").addEventListener("change", () => {
+    syncPunchDimensionsFromPreset();
+    schedulePunchPreview();
+  });
+  $("punchLoomDensity").addEventListener("change", () => {
+    syncPunchDimensionsFromPreset();
+    schedulePunchPreview();
+  });
+  $("chkPunchMatchCloth").addEventListener("change", () => {
+    syncPunchDimensionsFromPreset();
+    schedulePunchPreview();
+  });
+  ["inpPunchW", "inpPunchH"].forEach((id) => {
+    $(id).addEventListener("change", () => {
+      $("punchHookPreset").value = "custom";
+      schedulePunchPreview();
+    });
+  });
+  $("rngPunchClarity").addEventListener("input", (e) => {
+    $("valPunchClarity").textContent = `${e.target.value}%`;
+    schedulePunchPreview();
+  });
+  $("rngPunchClean").addEventListener("input", (e) => {
+    $("valPunchClean").textContent = `${e.target.value}%`;
+    schedulePunchPreview();
+  });
+  ["chkPunchReduceHatch", "chkPunchInvert"].forEach((id) => {
+    $(id).addEventListener("change", schedulePunchPreview);
+  });
+  $("punchInkGroup").addEventListener("click", (e) => {
+    const b = e.target.closest(".seg-btn");
+    if (!b) return;
+    state.punchInkColor = b.dataset.ink;
+    setActiveSegmented($("punchInkGroup"), "ink", state.punchInkColor);
+    renderPunchCardCanvas();
+  });
+  $("btnPunchExport1Bit").addEventListener("click", () => convertAndExportPunchCard("bmp_1bit", false));
+  document.querySelectorAll("button[data-pfmt]").forEach((b) => {
+    b.addEventListener("click", () => convertAndExportPunchCard(b.dataset.pfmt, false));
+  });
+  $("btnPunchOpenStudio").addEventListener("click", () => convertAndExportPunchCard("bmp_1bit", true));
   $("fileInput").addEventListener("change", (e) => {
     if (e.target.files[0]) handleFileUpload(e.target.files[0]);
     e.target.value = "";

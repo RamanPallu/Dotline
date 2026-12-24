@@ -24,9 +24,11 @@ from dotline.engine import (
     analyze_floats,
     bind_long_floats,
     build_loom_project_from_image,
+    build_punch_card_project,
     clean_outlines_grid,
     decode_image_bytes,
     extract_drawing_preview,
+    extract_single_line_punch_card,
     extract_submotifs,
     fit_shape_from_stroke,
     generate_dense_jaal,
@@ -363,6 +365,85 @@ def create_app() -> Flask:
         )
         store.put_session(project)
         return jsonify({"project": project.to_api_dict()})
+
+    def _resolve_punch_card_params(data: Dict[str, Any]):
+        if "upload_id" in data and data["upload_id"]:
+            buf = store.get_upload(data["upload_id"])
+            src_rgb = buf.rgb
+            src_w, src_h = buf.width, buf.height
+            default_name = Path(buf.filename).stem
+        elif "project_id" in data and data["project_id"]:
+            sess = store.get_session(data["project_id"])
+            src_rgb = sess.project.to_rgb_array()
+            src_w, src_h = sess.project.width, sess.project.height
+            default_name = sess.project.name
+        else:
+            raise ValueError("Provide upload_id or project_id.")
+
+        loom = LoomSpec.from_dict(data.get("loom", {}))
+        fit_hooks = data.get("fit_hooks")
+        match_cloth = bool(data.get("match_cloth_shape", False))
+
+        if fit_hooks and int(fit_hooks) > 0:
+            tw = max(16, min(4096, int(fit_hooks)))
+        elif data.get("target_width"):
+            tw = max(16, min(4096, int(data["target_width"])))
+        else:
+            tw = src_w
+
+        if data.get("target_height"):
+            th = max(16, min(4096, int(data["target_height"])))
+        elif match_cloth:
+            th = max(16, min(4096, int(round(tw * (src_h / max(1, src_w)) * (loom.ppi / loom.epi)))))
+        else:
+            th = max(16, min(4096, int(round(tw * (src_h / max(1, src_w))))))
+
+        return src_rgb, default_name, loom, tw, th
+
+    @app.route("/api/punch-card/preview", methods=["POST"])
+    def punch_card_preview():
+        data = request.get_json(force=True)
+        src_rgb, _, loom, tw, th = _resolve_punch_card_params(data)
+        grid, diag = extract_single_line_punch_card(
+            image_rgb=src_rgb,
+            target_width=tw,
+            target_height=th,
+            dot_mode=str(data.get("dot_mode", "dotted_2")),
+            clarity=float(data.get("clarity", 0.62)),
+            cleanliness=float(data.get("cleanliness", 0.55)),
+            reduce_hatching=bool(data.get("reduce_hatching", False)),
+            invert=bool(data.get("invert", False)),
+        )
+        cloth = loom.calculate_cloth(tw, th)
+        return jsonify(
+            {
+                "width": tw,
+                "height": th,
+                "grid_b64": base64.b64encode(grid.tobytes()).decode("ascii"),
+                "diagnostics": diag,
+                "cloth": cloth.to_dict(),
+            }
+        )
+
+    @app.route("/api/punch-card/convert", methods=["POST"])
+    def punch_card_convert():
+        data = request.get_json(force=True)
+        src_rgb, default_name, loom, tw, th = _resolve_punch_card_params(data)
+        project, diag = build_punch_card_project(
+            image_rgb=src_rgb,
+            name=str(data.get("name") or f"{default_name}_punchcard"),
+            loom=loom,
+            target_width=tw,
+            target_height=th,
+            dot_mode=str(data.get("dot_mode", "dotted_2")),
+            clarity=float(data.get("clarity", 0.62)),
+            cleanliness=float(data.get("cleanliness", 0.55)),
+            reduce_hatching=bool(data.get("reduce_hatching", False)),
+            invert=bool(data.get("invert", False)),
+            ink_color=str(data.get("ink_color", "#111315")),
+        )
+        store.put_session(project)
+        return jsonify({"project": project.to_api_dict(), "diagnostics": diag})
 
     @app.route("/api/project/<project_id>/sync", methods=["POST"])
     def sync_project(project_id: str):

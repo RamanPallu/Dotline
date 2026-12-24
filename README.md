@@ -10,6 +10,7 @@ It turns real saree photos, hand sketches, or existing CAD grids into loom-ready
 
 1. **3-Step Photo-to-Loom Workflow**
    - **Step 1 — Upload**: Drag and drop any saree fabric photo, hand-drawn paper sketch, indexed BMP, `.wif`, `.ep`, or `.dotline` file (or start with built-in Kanjivaram, Banarasi, and Temple Peacock samples).
+   - **Dedicated Single-Line CAD Punch Card Converter (`Punch Card (1-Line)`)**: Converts dense hand/printed saree sketches into crisp 1-cell continuous or evenly spaced dotted single-line Jacquard punch cards fitted to `400 / 600 / 800 / 1200 / 1344 / 2400` hooks, with 1-click `.bmp` (1-bit / 8-bit), `.wif`, `.ep`, and `.jpg` download.
    - **Step 2 — Loom Setup & Drawing Extraction**:
      - Separates woven motifs from silk slub texture and paper shading cleanly (`Motif Detail` & `Remove Silk Texture`).
      - Supports **Brocade Solid**, **1-px Line Sketch**, and **Multi-Color Weft (2–8 shuttles)**.

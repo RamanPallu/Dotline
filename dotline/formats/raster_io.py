@@ -19,11 +19,12 @@ def export_jpg_cloth(
     quality: int = 95,
     **_: object,
 ) -> Tuple[bytes, str]:
-    """Export high-resolution JPEG preview (with optional realistic silk weave texture)."""
-    img = render_cloth_preview(project, true_density=bool(true_density), weave_texture=bool(weave_texture))
+    """Export high-resolution JPEG preview (crisp dots for punch cards, silk texture for cloth)."""
+    use_weave_tex = bool(weave_texture) and project.source_kind != "punch_card"
+    img = render_cloth_preview(project, true_density=bool(true_density), weave_texture=use_weave_tex)
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=int(quality), subsampling=0)
-    tag = "cloth" if weave_texture else "preview"
+    tag = "punch_card" if project.source_kind == "punch_card" else ("cloth" if use_weave_tex else "preview")
     filename = f"{_safe_stem(project.name)}_{tag}.jpg"
     return buf.getvalue(), filename
 

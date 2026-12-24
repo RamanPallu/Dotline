@@ -25,7 +25,7 @@
         </div>
       </div>
 
-      <!-- Layman 3-Step Pill Stepper -->
+      <!-- Layman Stepper -->
       <nav class="stepper" aria-label="Workflow steps">
         <button class="step-pill active" data-step="upload" id="stepBtnUpload">
           <span class="step-num">1</span> Upload Design
@@ -33,6 +33,10 @@
         <span class="step-sep">›</span>
         <button class="step-pill" data-step="setup" id="stepBtnSetup" disabled>
           <span class="step-num">2</span> Loom Setup
+        </button>
+        <span class="step-sep">›</span>
+        <button class="step-pill" data-step="punchcard" id="stepBtnPunchCard" disabled title="Convert directly into a single-line dotted Jacquard punch card">
+          <span class="step-num">✦</span> Punch Card (1-Line)
         </button>
         <span class="step-sep">›</span>
         <button class="step-pill" data-step="studio" id="stepBtnStudio" disabled>
@@ -89,6 +93,9 @@
           <div class="drop-sub">Supports JPG, PNG, Indexed BMP, WIF, Electronic Card (.ep), or .dotline projects</div>
           <div class="drop-actions">
             <button class="btn-primary btn-lg" id="btnBrowseFile">Choose File</button>
+            <button class="btn-gold btn-lg" id="btnUploadPunchCard" title="Convert a sketch or drawing straight into a single-line dotted CAD punch card">
+              Single-Line Punch Card
+            </button>
             <button class="btn-secondary btn-lg" id="btnNewBlank">Start Blank Loom Grid</button>
           </div>
         </div>
@@ -131,6 +138,9 @@
               <button class="seg-btn" data-kind="sketch">Sketch</button>
               <button class="seg-btn" data-kind="cad_grid">CAD File</button>
             </div>
+            <button class="btn-gold btn-sm btn-block" id="btnSwitchToPunchCard">
+              Switch to Single-Line CAD Punch Card →
+            </button>
           </div>
 
           <div class="card-section" id="setupExtractionGroup">
@@ -195,6 +205,144 @@
           <div class="setup-cta-wrap">
             <button class="btn-primary btn-block btn-lg" id="btnConvertToLoom">
               Convert to Loom Grid →
+            </button>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- DEDICATED VIEW: SINGLE-LINE CAD PUNCH CARD -->
+    <main class="view" id="viewPunchCard">
+      <div class="setup-layout">
+        <section class="setup-preview-stage">
+          <div class="stage-toolbar">
+            <div class="segmented" id="punchViewTabs">
+              <button class="seg-btn active" data-ptab="single">Punch Card Output</button>
+              <button class="seg-btn" data-ptab="compare">Original vs Punch Card</button>
+            </div>
+            <div class="punch-toolbar-right">
+              <div class="segmented" id="punchZoomGroup">
+                <button class="seg-btn active" data-pz="fit">Fit</button>
+                <button class="seg-btn" data-pz="1">1×</button>
+                <button class="seg-btn" data-pz="2">2×</button>
+                <button class="seg-btn" data-pz="4">4×</button>
+              </div>
+              <label class="check-pill"><input type="checkbox" id="chkPunchGridLines" /> <span>Grid</span></label>
+              <div class="dim-pill" id="punchDimBadge">Preparing punch card…</div>
+            </div>
+          </div>
+          <div class="stage-canvas-wrap punch-canvas-wrap" id="punchCanvasWrap">
+            <div class="punch-compare-orig hidden" id="punchOrigWrap">
+              <span class="compare-label">Original Sketch</span>
+              <img id="punchOrigImg" alt="Original uploaded sketch" />
+            </div>
+            <div class="punch-output-scroll" id="punchOutputScroll">
+              <canvas id="punchCardCanvas"></canvas>
+            </div>
+          </div>
+          <div class="stage-footer-tip">
+            Single-Line CAD Punch Card mode traces every motif contour onto crisp 1-cell graph coordinates with zero grey halos—ideal for Jacquard punch cards.
+          </div>
+        </section>
+
+        <aside class="setup-inspector">
+          <div class="card-section">
+            <div class="section-label">1 · Dotted Single-Line Style</div>
+            <div class="method-cards" id="punchDotModeGroup">
+              <label class="method-card active">
+                <input type="radio" name="punchDotMode" value="dotted_2" checked />
+                <div>
+                  <strong>Dotted Single-Line (1-on / 1-off)</strong>
+                  <span>Traces every curve &amp; diagonal into crisp evenly spaced punch dots.</span>
+                </div>
+              </label>
+              <label class="method-card">
+                <input type="radio" name="punchDotMode" value="continuous" />
+                <div>
+                  <strong>Continuous 1-px Single-Line</strong>
+                  <span>Solid 1-cell graph outline with zero double-thick strokes.</span>
+                </div>
+              </label>
+              <label class="method-card">
+                <input type="radio" name="punchDotMode" value="dotted_3" />
+                <div>
+                  <strong>Wide Dotted (1-on / 2-off)</strong>
+                  <span>Spaced stitch dots for tacking &amp; light border outlines.</span>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div class="card-section">
+            <div class="section-label">2 · Fit to Jacquard CAD Card</div>
+            <select id="punchHookPreset" class="input-select">
+              <option value="0">Original Image Size</option>
+              <option value="400">400 Hooks Punch Card</option>
+              <option value="600" selected>600 Hooks Punch Card</option>
+              <option value="800">800 Hooks Punch Card</option>
+              <option value="1200">1200 Hooks Punch Card</option>
+              <option value="1344">1344 Hooks Punch Card</option>
+              <option value="2400">2400 Hooks Punch Card</option>
+              <option value="custom">Custom Hooks × Picks</option>
+            </select>
+            <div class="triple-inputs" style="grid-template-columns: 1fr 1fr;">
+              <label>
+                <span>Width (Hooks)</span>
+                <input type="number" id="inpPunchW" value="600" min="16" max="4096" />
+              </label>
+              <label>
+                <span>Height (Picks)</span>
+                <input type="number" id="inpPunchH" value="300" min="16" max="4096" />
+              </label>
+            </div>
+            <select id="punchLoomDensity" class="input-select sm">
+              <option value="100,100">Square 1:1 Punch Graph (100 × 100)</option>
+              <option value="192,60">Kanjivaram Silk (192 EPI × 60 PPI)</option>
+              <option value="160,80">Banarasi Brocade (160 EPI × 80 PPI)</option>
+              <option value="120,84">Paithani Border (120 EPI × 84 PPI)</option>
+            </select>
+            <label class="check-row">
+              <input type="checkbox" id="chkPunchMatchCloth" />
+              <span>Scale picks to match loom EPI / PPI aspect ratio</span>
+            </label>
+          </div>
+
+          <div class="card-section">
+            <div class="section-label">3 · Sketch &amp; Paper Cleanup</div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Line Clarity</span><strong id="valPunchClarity">62%</strong></div>
+              <input type="range" id="rngPunchClarity" min="0" max="100" value="62" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Remove Paper Noise</span><strong id="valPunchClean">55%</strong></div>
+              <input type="range" id="rngPunchClean" min="0" max="100" value="55" />
+            </div>
+            <div class="toggle-row">
+              <label class="check-pill"><input type="checkbox" id="chkPunchReduceHatch" /> <span>Reduce Shading</span></label>
+              <label class="check-pill"><input type="checkbox" id="chkPunchInvert" /> <span>Invert</span></label>
+            </div>
+            <div class="pop-row">
+              <span>Preview Ink</span>
+              <div class="segmented" id="punchInkGroup">
+                <button class="seg-btn active" data-ink="#111315">Black</button>
+                <button class="seg-btn" data-ink="#DF2424">Card Red</button>
+                <button class="seg-btn" data-ink="#0F5132">Emerald</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="punch-export-stack">
+            <button class="btn-primary btn-block btn-lg" id="btnPunchExport1Bit">
+              Download 1-Bit Punch Card (.bmp)
+            </button>
+            <div class="opt-grid-2">
+              <button class="btn-secondary btn-sm" data-pfmt="bmp_8bit">8-Bit CAD (.bmp)</button>
+              <button class="btn-secondary btn-sm" data-pfmt="jpg_cloth">Crisp Preview (.jpg)</button>
+              <button class="btn-secondary btn-sm" data-pfmt="wif">WIF Liftplan (.wif)</button>
+              <button class="btn-secondary btn-sm" data-pfmt="ep_card">Electronic Card (.ep)</button>
+            </div>
+            <button class="btn-ghost btn-sm btn-block" id="btnPunchOpenStudio">
+              Open in Studio Editor (Fine-Tune Dots) →
             </button>
           </div>
         </aside>
@@ -339,6 +487,12 @@
 
           <!-- Tab 2: Optimize -->
           <div class="insp-pane" id="paneOptimize">
+            <div class="opt-card">
+              <div class="opt-title">Single-Line CAD Punch Card</div>
+              <p>Convert this design into a dotted or continuous 1-cell Jacquard punch card fitted to hook count.</p>
+              <button class="btn-gold btn-sm btn-block" id="btnOpenPunchFromStudio">Convert to Single-Line Punch Card…</button>
+            </div>
+
             <div class="opt-card">
               <div class="opt-title">1-px Outline Polish</div>
               <p>Strips fuzzy anti-aliased fringes and thins thick outlines into crisp single-pixel loom strokes.</p>

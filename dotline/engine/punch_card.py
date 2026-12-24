@@ -1,0 +1,254 @@
+"""Single-Line CAD Punch Card Converter.
+
+Dedicated engine for converting dense saree sketches, paper drawings, and
+scanned motifs into crisp 1-cell continuous or dotted single-line Jacquard
+punch card grids fitted to exact Hook × Pick loom dimensions.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from typing import Dict, Any, Tuple
+
+import cv2
+import numpy as np
+
+from dotline.core.loom import LoomSpec
+from dotline.core.project import DotlineProject
+from dotline.engine.line_cleaner import _neighbor_degree, thin_binary_mask
+
+
+def _normalize_paper_lighting(gray: np.ndarray, radius_px: int) -> np.ndarray:
+    """Remove uneven paper shadows & scan shading while keeping ink strokes sharp."""
+    k = max(15, (radius_px * 2) | 1)
+    # Morphological closing estimates paper background without eroding into wide motifs
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    bg_est = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, kernel)
+    bg_smooth = cv2.GaussianBlur(bg_est.astype(np.float32), (k, k), radius_px * 0.6)
+    # Paper-normalized contrast: 255 = pure white paper, 0 = darkest ink
+    norm = np.clip((gray.astype(np.float32) / np.maximum(bg_smooth, 18.0)) * 255.0, 0, 255).astype(np.uint8)
+    return norm
+
+
+def _trace_and_dot_skeleton(skel: np.ndarray, stride: int = 2) -> np.ndarray:
+    """Convert a 1-px skeleton into an evenly spaced dotted single-line mask.
+
+    Walks connected curve paths in topological order so horizontal, vertical,
+    45-degree diagonal, and curved floral outlines all receive uniform dot
+    spacing (unlike checkerboard parity masks which erase or solidify diagonals).
+    """
+    if stride <= 1:
+        return skel.copy()
+
+    h, w = skel.shape
+    work = (skel > 0).astype(np.uint8)
+    out = np.zeros((h, w), dtype=bool)
+    visited = np.zeros((h, w), dtype=bool)
+
+    deg = _neighbor_degree(work)
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(work, connectivity=8)
+
+    # Preserve tiny isolated dots/pearls (<= 5 pixels) as single centered punch dots
+    for lbl in range(1, num_labels):
+        if stats[lbl, cv2.CC_STAT_AREA] <= 5:
+            ys, xs = np.nonzero(labels == lbl)
+            cy = int(round(float(ys.mean())))
+            cx = int(round(float(xs.mean())))
+            out[cy, cx] = True
+            visited[labels == lbl] = True
+
+    # Order starting seeds: endpoints (deg == 1) first, then any remaining curve pixels
+    ep_ys, ep_xs = np.nonzero((work == 1) & (deg == 1) & (~visited))
+    rem_ys, rem_xs = np.nonzero((work == 1) & (~visited))
+    seeds = list(zip(ep_ys.tolist(), ep_xs.tolist())) + list(zip(rem_ys.tolist(), rem_xs.tolist()))
+
+    # 8-connected neighbor offsets (cardinal first for clean traversal)
+    neighbors = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]
+
+    for sy, sx in seeds:
+        if visited[sy, sx]:
+            continue
+        # DFS curve trace keeps step distance coherent along each branch
+        stack: list[tuple[int, int, int]] = [(sy, sx, 0)]
+        while stack:
+            y, x, dist = stack.pop()
+            if visited[y, x]:
+                continue
+            visited[y, x] = True
+            if dist % stride == 0:
+                out[y, x] = True
+
+            # Push unvisited 8-neighbors
+            next_dist = dist + 1
+            for dy, dx in neighbors:
+                ny, nx = y + dy, x + dx
+                if 0 <= ny < h and 0 <= nx < w and work[ny, nx] == 1 and not visited[ny, nx]:
+                    stack.append((ny, nx, next_dist))
+
+    return out
+
+
+def extract_single_line_punch_card(
+    image_rgb: np.ndarray,
+    target_width: int,
+    target_height: int,
+    dot_mode: str = "dotted_2",        # "continuous" | "dotted_2" | "dotted_3"
+    clarity: float = 0.62,             # 0.0..1.0 line sensitivity
+    cleanliness: float = 0.55,         # 0.0..1.0 paper grain & dust removal
+    reduce_hatching: bool = False,     # suppress lighter secondary shading/hatching
+    invert: bool = False,
+) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """Convert a drawing/photo into a binary 1-cell single-line Jacquard punch card grid.
+
+    Returns ``(grid_uint8, diagnostics)`` of exact shape ``(target_height, target_width)``
+    where ``1`` = punched hole / needle lift and ``0`` = unpunched ground.
+    """
+    rgb = np.asarray(image_rgb, dtype=np.uint8)
+    if rgb.ndim == 2:
+        gray = rgb
+    elif rgb.shape[2] == 4:
+        gray = cv2.cvtColor(rgb[:, :, :3], cv2.COLOR_RGB2GRAY)
+    else:
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+
+    if invert:
+        gray = 255 - gray
+
+    tw = max(16, int(target_width))
+    th = max(16, int(target_height))
+    src_h, src_w = gray.shape
+
+    clarity_c = float(np.clip(clarity, 0.0, 1.0))
+    clean_c = float(np.clip(cleanliness, 0.0, 1.0))
+
+    # Work at super-sampled resolution (>= target and >= 2x small inputs) so narrow gaps stay open
+    work_w = max(tw, min(1800, src_w * 2))
+    work_h = max(th, int(round(work_w * (th / tw))))
+    if work_w != src_w or work_h != src_h:
+        interp = cv2.INTER_LANCZOS4 if work_w >= src_w else cv2.INTER_AREA
+        work_gray = cv2.resize(gray, (work_w, work_h), interpolation=interp)
+    else:
+        work_gray = gray.copy()
+
+    # 1. Gentle edge-preserving denoising to calm paper fiber grain without blurring lines
+    sigma_c = 14 + clean_c * 22
+    smooth = cv2.bilateralFilter(work_gray, d=5, sigmaColor=sigma_c, sigmaSpace=4)
+
+    # 2. Normalize uneven paper illumination
+    bg_radius = max(9, min(work_w, work_h) // 18)
+    norm_paper = _normalize_paper_lighting(smooth, radius_px=bg_radius)
+
+    # 3. Extract dark ink strokes cleanly using local ridge contrast + adaptive threshold
+    # Compute local background minus normalized ink (pure ink depth)
+    local_k = max(9, (min(work_w, work_h) // 32) | 1)
+    local_bg = cv2.GaussianBlur(norm_paper.astype(np.float32), (local_k, local_k), local_k * 0.4)
+    ink_depth = np.clip(local_bg - norm_paper.astype(np.float32), 0, 255)
+
+    # Adaptive threshold captures crisp stroke centers
+    c_val = int(16 - clarity_c * 11) if not reduce_hatching else int(24 - clarity_c * 10)
+    adapt = cv2.adaptiveThreshold(
+        norm_paper,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY_INV,
+        blockSize=local_k,
+        C=max(3, c_val),
+    )
+
+    # Global dark-ink threshold protects solid dark centers and filters faint paper streaks
+    depth_cutoff = (34.0 - clarity_c * 20.0) if not reduce_hatching else (52.0 - clarity_c * 18.0)
+    dark_global = (norm_paper < (208 if not reduce_hatching else 172)).astype(np.uint8) * 255
+    strong_ink = ((ink_depth >= depth_cutoff) & (norm_paper < 228)).astype(np.uint8) * 255
+
+    raw_ink = cv2.bitwise_and(adapt, dark_global)
+    raw_ink = cv2.bitwise_or(raw_ink, strong_ink)
+
+    # 4. Suppress tiny paper speckles at working resolution
+    min_work_area = max(3, int(3 + clean_c * (max(work_w, work_h) * 0.018)))
+    num_l, labels, stats, _ = cv2.connectedComponentsWithStats((raw_ink > 0).astype(np.uint8), connectivity=8)
+    if num_l > 1:
+        keep = stats[:, cv2.CC_STAT_AREA] >= min_work_area
+        keep[0] = False
+        raw_ink = np.where(keep[labels], np.uint8(255), np.uint8(0))
+
+    # 5. Thin to 1-px skeleton at working resolution OR project cleanly to target card size
+    if work_w == tw and work_h == th:
+        skel = thin_binary_mask(raw_ink > 0, heal_gaps=False, prune_spurs=1, min_component_size=2)
+    else:
+        # Thin at working resolution first so dense strokes separate cleanly, then project to card grid
+        work_skel = thin_binary_mask(raw_ink > 0, heal_gaps=False, prune_spurs=1, min_component_size=2)
+        ys, xs = np.nonzero(work_skel)
+        if ys.size == 0:
+            skel = np.zeros((th, tw), dtype=bool)
+        else:
+            ty = np.clip(np.round(ys * (th - 1) / max(1, work_h - 1)).astype(np.int32), 0, th - 1)
+            tx = np.clip(np.round(xs * (tw - 1) / max(1, work_w - 1)).astype(np.int32), 0, tw - 1)
+            proj = np.zeros((th, tw), dtype=bool)
+            proj[ty, tx] = True
+            # Re-thin cleanly to strict 1-px graph cells at target Jacquard card dimensions
+            skel = thin_binary_mask(proj, heal_gaps=False, prune_spurs=1, min_component_size=1)
+
+    continuous_count = int(np.count_nonzero(skel))
+
+    # 6. Apply Dotted Single-Line perforation mode if requested
+    if dot_mode == "dotted_2":
+        final_mask = _trace_and_dot_skeleton(skel, stride=2)
+    elif dot_mode == "dotted_3":
+        final_mask = _trace_and_dot_skeleton(skel, stride=3)
+    else:
+        final_mask = skel
+
+    grid = np.where(final_mask, np.uint8(1), np.uint8(0))
+    punched_count = int(np.count_nonzero(grid))
+
+    return grid, {
+        "target_width": tw,
+        "target_height": th,
+        "dot_mode": dot_mode,
+        "continuous_line_cells": continuous_count,
+        "punched_dots": punched_count,
+        "punch_density_pct": round((punched_count / max(1, tw * th)) * 100.0, 2),
+    }
+
+
+def build_punch_card_project(
+    image_rgb: np.ndarray,
+    name: str,
+    loom: LoomSpec,
+    target_width: int,
+    target_height: int,
+    dot_mode: str = "dotted_2",
+    clarity: float = 0.62,
+    cleanliness: float = 0.55,
+    reduce_hatching: bool = False,
+    invert: bool = False,
+    ink_color: str = "#111315",
+) -> Tuple[DotlineProject, Dict[str, Any]]:
+    """Build a binary Single-Line CAD Punch Card DotlineProject."""
+    grid, diag = extract_single_line_punch_card(
+        image_rgb=image_rgb,
+        target_width=target_width,
+        target_height=target_height,
+        dot_mode=dot_mode,
+        clarity=clarity,
+        cleanliness=cleanliness,
+        reduce_hatching=reduce_hatching,
+        invert=invert,
+    )
+    palette = ["#FFFFFF", ink_color]
+    updated_loom = LoomSpec(
+        epi=loom.epi,
+        ppi=loom.ppi,
+        cloth_width_in=round(target_width / loom.epi, 3),
+        preset_id=loom.preset_id,
+        hooks=max(loom.hooks, target_width),
+    )
+    project = DotlineProject(
+        name=name,
+        grid=grid,
+        palette=palette,
+        loom=updated_loom,
+        source_kind="punch_card",
+        notes=f"Single-Line Punch Card ({dot_mode})",
+    )
+    return project, diag

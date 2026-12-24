@@ -26,6 +26,7 @@ Dotline.app (Cocoa + WKWebView)  <-- HTTP/JSON + Native Save Bridge -->  dotline
 - `dotline/engine/`
   - `converter.py`: Upload decoding (`1-bit`, `8-bit P`, RGB) and end-to-end photo/sketch/CAD conversion.
   - `line_cleaner.py`: Vectorized Zhang-Suen 1-px thinning, spur pruning, anti-alias fringe stripping, and de-speckling.
+  - `punch_card.py`: Dedicated Single-Line CAD Punch Card converter (`continuous`, `dotted_2`, `dotted_3` topological skeleton tracing & Jacquard hook fitting).
   - `resizer.py`: `weave_ready` crisp nearest-index resizing and `miniature` stroke-preserving 1-px resizer.
   - `jaal_maker.py`: Connected-component motif extraction and periodic distance-transform ground packing.
   - `float_guard.py`: Contiguous warp/weft run-length analyzer and interior satin/twill binder.
