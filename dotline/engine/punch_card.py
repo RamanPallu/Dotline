@@ -91,11 +91,65 @@ def _trace_and_dot_skeleton(skel: np.ndarray, stride: int = 2) -> np.ndarray:
     return out
 
 
+def enforce_mirror_symmetry(mask: np.ndarray, axis: str = "h") -> np.ndarray:
+    """Symmetrize a binary sketch along center vertical (`h`), horizontal (`v`), or 4-way (`quad`) axis."""
+    if axis not in ("h", "v", "quad"):
+        return mask > 0
+    work = np.asarray(mask) > 0
+    if axis in ("h", "quad"):
+        work = work | np.fliplr(work)
+    if axis in ("v", "quad"):
+        work = work | np.flipud(work)
+    return thin_binary_mask(work, heal_gaps=False, prune_spurs=1, min_component_size=2)
+
+
+def convert_outline_to_silhouette_cuts(
+    outline_mask: np.ndarray,
+    fill_val: int = 1,
+    cut_width: int = 1,
+) -> np.ndarray:
+    """Fill all enclosed motif regions inside a closed 1-px outline while keeping 1-px Ground (0) separation cuts.
+
+    Mirrors the reference workflow (00:19–00:25): closed petals become solid fillable regions
+    separated by crisp non-bleeding 1-px Ground channels ready for multi-color or weave filling.
+    """
+    fg = np.asarray(outline_mask) > 0
+    h, w = fg.shape
+    if h == 0 or w == 0 or not np.any(fg):
+        return np.where(fg, np.uint8(fill_val), np.uint8(0))
+
+    # 4-connected background test guarantees 8-connected outlines seal enclosed petals cleanly
+    n_reg, labels = cv2.connectedComponents((~fg).astype(np.uint8), connectivity=4)
+    if n_reg <= 2:
+        # No enclosed interior found — keep original outline
+        return np.where(fg, np.uint8(fill_val), np.uint8(0))
+
+    border_labels = set()
+    border_labels.update(np.unique(labels[0, :]).tolist())
+    border_labels.update(np.unique(labels[-1, :]).tolist())
+    border_labels.update(np.unique(labels[:, 0]).tolist())
+    border_labels.update(np.unique(labels[:, -1]).tolist())
+    border_labels.discard(0)
+
+    interior = (labels > 0) & (~np.isin(labels, list(border_labels)))
+    if not np.any(interior):
+        return np.where(fg, np.uint8(fill_val), np.uint8(0))
+
+    cuts = fg
+    if int(cut_width) > 1:
+        k = np.ones((int(cut_width), int(cut_width)), np.uint8)
+        cuts = cv2.dilate(fg.astype(np.uint8), k) > 0
+
+    out = np.zeros((h, w), dtype=np.uint8)
+    out[interior & (~cuts)] = np.uint8(fill_val)
+    return out
+
+
 def extract_single_line_punch_card(
     image_rgb: np.ndarray,
     target_width: int,
     target_height: int,
-    dot_mode: str = "dotted_2",        # "continuous" | "dotted_2" | "dotted_3"
+    dot_mode: str = "dotted_2",        # "continuous" | "dotted_2" | "dotted_3" | "silhouette_cuts"
     clarity: float = 0.62,             # 0.0..1.0 line sensitivity
     cleanliness: float = 0.55,         # 0.0..1.0 paper grain & dust removal
     reduce_hatching: bool = False,     # suppress lighter secondary shading/hatching
@@ -103,6 +157,8 @@ def extract_single_line_punch_card(
     auto_shape_fit: bool = True,       # AI/ML gap-healing & geometric shape fitting
     max_gap_px: int = 8,               # max gap distance bridged along curve tangents
     shape_fit_strength: float = 0.65,  # 0.0..1.0 smooth curve & circle/line fitting
+    mirror_axis: str = "none",         # "none" | "h" | "v" | "quad"
+    fill_closed_motifs: bool = False,  # convert enclosed 1-px outline regions to solid fills + 1-px cuts
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Convert a drawing/photo into a binary 1-cell single-line Jacquard punch card grid.
 
@@ -214,17 +270,25 @@ def extract_single_line_punch_card(
         shapes_refined = fit_res.shapes_refined
         shape_model_id = fit_res.model_id
 
+    if mirror_axis in ("h", "v", "quad") and np.any(skel):
+        skel = enforce_mirror_symmetry(skel, axis=mirror_axis)
+
     continuous_count = int(np.count_nonzero(skel))
 
-    # 7. Apply Dotted Single-Line perforation mode if requested
-    if dot_mode == "dotted_2":
+    # 7. Apply Silhouette Cuts or Dotted Single-Line perforation mode
+    if dot_mode == "silhouette_cuts" or fill_closed_motifs:
+        grid = convert_outline_to_silhouette_cuts(skel, fill_val=1, cut_width=1)
+        final_mask = grid > 0
+    elif dot_mode == "dotted_2":
         final_mask = _trace_and_dot_skeleton(skel, stride=2)
+        grid = np.where(final_mask, np.uint8(1), np.uint8(0))
     elif dot_mode == "dotted_3":
         final_mask = _trace_and_dot_skeleton(skel, stride=3)
+        grid = np.where(final_mask, np.uint8(1), np.uint8(0))
     else:
         final_mask = skel
+        grid = np.where(final_mask, np.uint8(1), np.uint8(0))
 
-    grid = np.where(final_mask, np.uint8(1), np.uint8(0))
     punched_count = int(np.count_nonzero(grid))
 
     return grid, {
@@ -237,6 +301,8 @@ def extract_single_line_punch_card(
         "gaps_bridged": gaps_bridged,
         "shapes_refined": shapes_refined,
         "shape_model_id": shape_model_id,
+        "mirror_axis": mirror_axis,
+        "fill_closed_motifs": bool(fill_closed_motifs or dot_mode == "silhouette_cuts"),
     }
 
 
@@ -255,6 +321,8 @@ def build_punch_card_project(
     auto_shape_fit: bool = True,
     max_gap_px: int = 8,
     shape_fit_strength: float = 0.65,
+    mirror_axis: str = "none",
+    fill_closed_motifs: bool = False,
 ) -> Tuple[DotlineProject, Dict[str, Any]]:
     """Build a binary Single-Line CAD Punch Card DotlineProject."""
     grid, diag = extract_single_line_punch_card(
@@ -269,6 +337,8 @@ def build_punch_card_project(
         auto_shape_fit=auto_shape_fit,
         max_gap_px=max_gap_px,
         shape_fit_strength=shape_fit_strength,
+        mirror_axis=mirror_axis,
+        fill_closed_motifs=fill_closed_motifs,
     )
     palette = ["#FFFFFF", ink_color]
     updated_loom = LoomSpec(

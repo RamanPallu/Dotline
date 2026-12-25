@@ -123,7 +123,7 @@ static int FindFreePort(void) {
     NSRect frame = NSMakeRect(0, 0, 1440, 920);
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
     self.window = [[NSWindow alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
-    self.window.title = @"Dotline — Jacquard Saree CAD Studio";
+    self.window.title = @"Dotline — Native CAD Saree Studio (1/2/3-Px & Hook Optimizer)";
     self.window.delegate = self;
     [self.window center];
 

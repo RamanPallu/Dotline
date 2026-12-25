@@ -37,6 +37,11 @@ const state = {
   zoom: 4,
   panX: 30,
   panY: 30,
+  needsStudioFit: false,
+  clothImageReady: false,
+  clothLoadedProjectId: null,
+  clothFetchSeq: 0,
+  exportFetchSeq: 0,
 
   // Interactive Drawing / Snap state
   isDrawing: false,
@@ -49,6 +54,7 @@ const state = {
   snappedSpec: null,
   cursorCell: null,
   floatOverlayMask: null, // Uint8Array
+  bezierCurve: null, // { p0:{x,y}, c1:{x,y}, c2:{x,y}, p3:{x,y}, activeHandle:null }
 
   // Jaal Modal state
   jaalMotifs: [],
@@ -61,7 +67,6 @@ const state = {
   openPunchCardOnUpload: false,
   punchSourceMode: "upload", // "upload" | "project"
   punchViewTab: "single",    // "single" | "compare"
-  punchZoom: "fit",          // "fit" | "1" | "2" | "4"
   punchInkColor: "#111315",
   punchGrid: null,
   punchWidth: 600,
@@ -70,6 +75,249 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+
+function computeWheelZoomFactor(e) {
+  if (Math.abs(e.deltaY) < 0.01) return 1;
+  const step = e.ctrlKey ? -e.deltaY * 0.01 : -e.deltaY * 0.0025;
+  return Math.exp(Math.max(-0.22, Math.min(0.22, step)));
+}
+
+function createPanZoomController({
+  viewportEl,
+  zoomReadoutEl = null,
+  btnIn = null,
+  btnOut = null,
+  btnFit = null,
+  getContentSize,
+  getAspectFactor = () => 1.0,
+  minZoom = 0.05,
+  maxZoom = 32,
+  padding = 28,
+  onRender,
+  syncPeer = null,
+}) {
+  const pz = {
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    isFit: true,
+    isPanning: false,
+    panStart: null,
+    lastSizeKey: "",
+    pendingResetFit: false,
+  };
+
+  function getViewportSize() {
+    const rect = viewportEl.getBoundingClientRect();
+    return { vw: rect.width, vh: rect.height };
+  }
+
+  function updateReadout() {
+    if (zoomReadoutEl) {
+      zoomReadoutEl.textContent = `${Math.round(pz.zoom * 100)}%`;
+    }
+  }
+
+  function notifyAndRender() {
+    updateReadout();
+    onRender(pz);
+  }
+
+  function fit() {
+    const size = getContentSize();
+    if (!size || !size.w || !size.h) return;
+    const { vw, vh } = getViewportSize();
+    if (vw <= 20 || vh <= 20) {
+      pz.pendingResetFit = true;
+      return;
+    }
+    const aspect = getAspectFactor();
+    const availW = Math.max(16, vw - padding);
+    const availH = Math.max(16, vh - padding);
+    const scale = Math.max(
+      minZoom,
+      Math.min(maxZoom, Math.min(availW / size.w, availH / (size.h * aspect)))
+    );
+    pz.zoom = scale;
+    pz.panX = (vw - size.w * scale) / 2;
+    pz.panY = (vh - size.h * scale * aspect) / 2;
+    pz.isFit = true;
+    pz.pendingResetFit = false;
+    pz.lastSizeKey = `${size.w}x${size.h}x${aspect.toFixed(4)}`;
+    notifyAndRender();
+  }
+
+  function zoomAt(localX, localY, targetZoom) {
+    const size = getContentSize();
+    if (!size || !size.w || !size.h) return;
+    const { vw, vh } = getViewportSize();
+    if (vw <= 0 || vh <= 0) return;
+    const newZoom = Math.max(minZoom, Math.min(maxZoom, targetZoom));
+    const ratio = newZoom / pz.zoom;
+    pz.panX = localX - (localX - pz.panX) * ratio;
+    pz.panY = localY - (localY - pz.panY) * ratio;
+    pz.zoom = newZoom;
+    pz.isFit = false;
+    notifyAndRender();
+  }
+
+  function zoomBy(factor, includePeer = true) {
+    const { vw, vh } = getViewportSize();
+    zoomAt(vw / 2, vh / 2, pz.zoom * factor);
+    if (includePeer) syncPeer?.()?.zoomBy(factor, false);
+  }
+
+  function zoomTo(targetZoom, includePeer = true) {
+    const { vw, vh } = getViewportSize();
+    zoomAt(vw / 2, vh / 2, targetZoom);
+    if (includePeer) syncPeer?.()?.zoomTo(targetZoom, false);
+  }
+
+  function fitWithPeer() {
+    fit();
+    syncPeer?.()?.fit();
+  }
+
+  function resetToFit() {
+    pz.isFit = true;
+    pz.pendingResetFit = true;
+    pz.lastSizeKey = "";
+  }
+
+  function onContentChanged({ resetFit = false } = {}) {
+    const size = getContentSize();
+    if (!size || !size.w || !size.h) return;
+    const aspect = getAspectFactor();
+    const key = `${size.w}x${size.h}x${aspect.toFixed(4)}`;
+    if (resetFit || pz.pendingResetFit || pz.isFit || key !== pz.lastSizeKey) {
+      fit();
+    } else {
+      notifyAndRender();
+    }
+  }
+
+  function onVisible() {
+    if (pz.pendingResetFit || pz.isFit) {
+      fit();
+    } else {
+      notifyAndRender();
+    }
+  }
+
+  viewportEl.addEventListener(
+    "wheel",
+    (e) => {
+      const size = getContentSize();
+      if (!size || !size.w || !size.h) return;
+      e.preventDefault();
+      const factor = computeWheelZoomFactor(e);
+      if (factor === 1) return;
+      const rect = viewportEl.getBoundingClientRect();
+      zoomAt(e.clientX - rect.left, e.clientY - rect.top, pz.zoom * factor);
+    },
+    { passive: false }
+  );
+
+  viewportEl.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 && e.button !== 1) return;
+    const size = getContentSize();
+    if (!size || !size.w || !size.h) return;
+    e.preventDefault();
+    pz.isPanning = true;
+    pz.panStart = { x: e.clientX - pz.panX, y: e.clientY - pz.panY };
+    viewportEl.classList.add("is-panning");
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!pz.isPanning || !pz.panStart) return;
+    pz.panX = e.clientX - pz.panStart.x;
+    pz.panY = e.clientY - pz.panStart.y;
+    pz.isFit = false;
+    notifyAndRender();
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!pz.isPanning) return;
+    pz.isPanning = false;
+    pz.panStart = null;
+    viewportEl.classList.remove("is-panning");
+  });
+
+  viewportEl.addEventListener("dblclick", () => fit());
+
+  btnIn?.addEventListener("click", () => zoomBy(1.25));
+  btnOut?.addEventListener("click", () => zoomBy(0.8));
+  btnFit?.addEventListener("click", () => fitWithPeer());
+  zoomReadoutEl?.addEventListener("click", () => zoomTo(1.0));
+
+  return {
+    state: pz,
+    fit,
+    fitWithPeer,
+    zoomBy,
+    zoomTo,
+    resetToFit,
+    onContentChanged,
+    onVisible,
+    render: notifyAndRender,
+  };
+}
+
+function bindImagePanZoom({
+  viewportEl,
+  imgEl,
+  zoomReadoutEl = null,
+  btnIn = null,
+  btnOut = null,
+  btnFit = null,
+  getPixelated = null,
+  minZoom = 0.05,
+  maxZoom = 32,
+}) {
+  const ctrl = createPanZoomController({
+    viewportEl,
+    zoomReadoutEl,
+    btnIn,
+    btnOut,
+    btnFit,
+    minZoom,
+    maxZoom,
+    padding: 32,
+    getContentSize: () =>
+      imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0
+        ? { w: imgEl.naturalWidth, h: imgEl.naturalHeight }
+        : null,
+    onRender: ({ zoom, panX, panY }) => {
+      const w = imgEl.naturalWidth;
+      const h = imgEl.naturalHeight;
+      if (!w || !h) {
+        imgEl.style.opacity = "0";
+        return;
+      }
+      imgEl.style.opacity = "1";
+      imgEl.style.width = `${w}px`;
+      imgEl.style.height = `${h}px`;
+      imgEl.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+      imgEl.style.imageRendering = getPixelated?.(zoom) ? "pixelated" : "auto";
+    },
+  });
+  imgEl.addEventListener("load", () => ctrl.onContentChanged());
+  ctrl.setSrc = (src) => {
+    if (!src) return;
+    if (imgEl.getAttribute("src") === src) {
+      if (imgEl.complete && imgEl.naturalWidth > 0) ctrl.onContentChanged();
+      return;
+    }
+    imgEl.src = src;
+  };
+  return ctrl;
+}
+
+let setupPanZoom = null;
+let punchPanZoom = null;
+let punchOrigPanZoom = null;
+let jaalPanZoom = null;
+let exportPanZoom = null;
 
 function showToast(msg, durationMs = 2400) {
   const el = $("canvasToast");
@@ -109,19 +357,33 @@ function setStep(step) {
     setup: ["viewSetup", "stepBtnSetup"],
     punchcard: ["viewPunchCard", "stepBtnPunchCard"],
     studio: ["viewStudio", "stepBtnStudio"],
+    onepx: ["viewOnePx", "stepBtnOnePx"],
   };
   Object.entries(stepMap).forEach(([key, [viewId, btnId]]) => {
     $(viewId).classList.toggle("active", key === step);
     $(btnId).classList.toggle("active", key === step);
   });
   $("studioTopActions").classList.toggle("visible", step === "studio");
-  if (step === "studio") {
+  if (step === "onepx") {
+    window.DotlineOnePx?.onActivate();
+    return;
+  }
+  if (step === "setup") {
+    requestAnimationFrame(() => setupPanZoom?.onVisible());
+  } else if (step === "studio") {
     requestAnimationFrame(() => {
       resizeCanvasViewport();
+      if (state.needsStudioFit) {
+        fitCanvasToViewport();
+        state.needsStudioFit = false;
+      }
       renderStudio();
     });
   } else if (step === "punchcard") {
-    requestAnimationFrame(() => renderPunchCardCanvas());
+    requestAnimationFrame(() => {
+      punchPanZoom?.onVisible();
+      if (state.punchViewTab === "compare") punchOrigPanZoom?.onVisible();
+    });
   }
 }
 
@@ -163,6 +425,63 @@ async function init() {
     btn.addEventListener("click", () => loadSample(btn.dataset.sample));
   });
 
+  setupPanZoom = bindImagePanZoom({
+    viewportEl: $("setupCanvasWrap"),
+    imgEl: $("setupPreviewImg"),
+    zoomReadoutEl: $("setupZoomVal"),
+    btnIn: $("btnSetupZoomIn"),
+    btnOut: $("btnSetupZoomOut"),
+    btnFit: $("btnSetupZoomFit"),
+    getPixelated: (z) => (state.setupTab === "original" ? z >= 3 : z >= 1.5),
+  });
+
+  punchOrigPanZoom = bindImagePanZoom({
+    viewportEl: $("punchOrigViewport"),
+    imgEl: $("punchOrigImg"),
+    getPixelated: (z) => z >= 2.5,
+  });
+
+  punchPanZoom = createPanZoomController({
+    viewportEl: $("punchOutputScroll"),
+    zoomReadoutEl: $("punchZoomVal"),
+    btnIn: $("btnPunchZoomIn"),
+    btnOut: $("btnPunchZoomOut"),
+    btnFit: $("btnPunchZoomFit"),
+    minZoom: 0.05,
+    maxZoom: 32,
+    padding: 28,
+    getContentSize: () => (state.punchGrid ? { w: state.punchWidth, h: state.punchHeight } : null),
+    onRender: () => renderPunchCardCanvas(),
+    syncPeer: () => (state.punchViewTab === "compare" ? punchOrigPanZoom : null),
+  });
+
+  jaalPanZoom = createPanZoomController({
+    viewportEl: $("jaalPreviewViewport"),
+    zoomReadoutEl: $("jaalZoomVal"),
+    btnIn: $("btnJaalZoomIn"),
+    btnOut: $("btnJaalZoomOut"),
+    btnFit: $("btnJaalZoomFit"),
+    minZoom: 0.05,
+    maxZoom: 32,
+    padding: 24,
+    getContentSize: () => {
+      if (!state.project || !state.jaalPreviewGrid) return null;
+      const mult = $("chkJaalTile2x2").checked ? 2 : 1;
+      return { w: state.project.width * mult, h: state.project.height * mult };
+    },
+    onRender: () => renderJaalPreviewCanvas(),
+  });
+
+  exportPanZoom = bindImagePanZoom({
+    viewportEl: $("exportPreviewViewport"),
+    imgEl: $("exportPreviewImg"),
+    zoomReadoutEl: $("exportZoomVal"),
+    btnIn: $("btnExportZoomIn"),
+    btnOut: $("btnExportZoomOut"),
+    btnFit: $("btnExportZoomFit"),
+    getPixelated: (z) => z >= 2 || !$("chkExportWeaveTex").checked,
+  });
+
   bindEvents();
 }
 
@@ -197,6 +516,9 @@ function handleUploadResponse(res) {
     drawing_b64: res.drawing_b64,
     brocade_b64: res.brocade_b64,
   };
+  setupPanZoom?.resetToFit();
+  punchPanZoom?.resetToFit();
+  punchOrigPanZoom?.resetToFit();
 
   $("stepBtnSetup").disabled = false;
   $("stepBtnPunchCard").disabled = false;
@@ -279,7 +601,9 @@ async function refreshExtractPreview() {
 function renderSetupPreviewImg() {
   if (!state.previewData) return;
   const key = state.setupTab + "_b64";
-  $("setupPreviewImg").src = state.previewData[key] || state.previewData.drawing_b64;
+  const src = state.previewData[key] || state.previewData.drawing_b64;
+  if (setupPanZoom) setupPanZoom.setSrc(src);
+  else $("setupPreviewImg").src = src;
 }
 
 async function convertToLoom() {
@@ -324,6 +648,7 @@ function loadProject(proj, preserveView = false) {
     state.grid = b64ToUint8(proj.grid_b64);
   }
   state.floatOverlayMask = null;
+  state.clothImageReady = false;
   $("stepBtnStudio").disabled = false;
   $("stepBtnPunchCard").disabled = false;
   $("projectNameInput").value = proj.name;
@@ -333,8 +658,43 @@ function loadProject(proj, preserveView = false) {
   renderPaletteInspector();
   renderInfoInspector();
   updateStatusBar();
-  if (!preserveView) fitCanvasToViewport();
+  updateCanvasCursor();
+  if (!preserveView) {
+    state.needsStudioFit = true;
+    fitCanvasToViewport();
+  }
   renderStudio();
+  if (state.viewMode === "cloth") {
+    fetchClothPreviewForStudio();
+  }
+}
+
+function updateCanvasCursor() {
+  const vp = $("canvasViewport");
+  if (!vp) return;
+  const usePan = state.viewMode === "cloth" || state.tool === "pan" || state.spaceDown;
+  vp.classList.toggle("pan-cursor", usePan);
+}
+
+async function fetchClothPreviewForStudio() {
+  if (!state.project) return;
+  const pid = state.project.project_id;
+  const seq = ++state.clothFetchSeq;
+  await syncProjectToBackend(false);
+  const res = await apiJson(`/api/project/${pid}/cloth-preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ true_density: true, weave_texture: true }),
+  });
+  if (seq !== state.clothFetchSeq || !state.project || state.project.project_id !== pid) return;
+  const img = $("clothOverlayImg");
+  img.onload = () => {
+    if (seq !== state.clothFetchSeq) return;
+    state.clothImageReady = true;
+    state.clothLoadedProjectId = pid;
+    if (state.viewMode === "cloth") renderStudio();
+  };
+  img.src = res.preview_b64;
 }
 
 function getAspectFactor() {
@@ -368,10 +728,25 @@ function fitCanvasToViewport() {
   const pad = 44;
   const scaleX = (rect.width - pad) / state.project.width;
   const scaleY = (rect.height - pad) / (state.project.height * aspect);
-  state.zoom = Math.max(0.2, Math.min(36, Math.min(scaleX, scaleY)));
+  state.zoom = Math.max(0.05, Math.min(36, Math.min(scaleX, scaleY)));
   state.panX = (rect.width - state.project.width * state.zoom) / 2;
   state.panY = (rect.height - state.project.height * state.zoom * aspect) / 2;
   updateStatusBar();
+}
+
+function zoomStudioAroundCenter(targetZoom) {
+  if (!state.project) return;
+  const rect = $("canvasViewport").getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const cx = rect.width / 2;
+  const cy = rect.height / 2;
+  const newZoom = Math.max(0.05, Math.min(48, targetZoom));
+  const ratio = newZoom / state.zoom;
+  state.panX = cx - (cx - state.panX) * ratio;
+  state.panY = cy - (cy - state.panY) * ratio;
+  state.zoom = newZoom;
+  updateStatusBar();
+  renderStudio();
 }
 
 function hexToRgbTuple(hex) {
@@ -420,11 +795,8 @@ function rebuildOffscreenBuffer() {
 
 function renderStudio() {
   if (!state.project || !state.grid) return;
-  if (state.viewMode === "cloth") {
-    $("clothOverlayImg").classList.remove("hidden");
-  } else {
-    $("clothOverlayImg").classList.add("hidden");
-  }
+  const clothEl = $("clothOverlayImg");
+  clothEl.classList.add("hidden");
 
   rebuildOffscreenBuffer();
 
@@ -446,7 +818,14 @@ function renderStudio() {
   const drawW = w * cellW;
   const drawH = h * cellH;
 
-  ctx.imageSmoothingEnabled = false;
+  const useClothTexture =
+    state.viewMode === "cloth" &&
+    state.clothImageReady &&
+    state.clothLoadedProjectId === state.project.project_id &&
+    clothEl.complete &&
+    clothEl.naturalWidth > 0;
+  const sourceDrawable = useClothTexture ? clothEl : offCanvas;
+  ctx.imageSmoothingEnabled = useClothTexture && cellW < 4;
 
   // Draw 2x2 ghost repeat tiles if enabled
   if (state.repeat2x2) {
@@ -456,19 +835,19 @@ function renderStudio() {
       [-drawW, -drawH], [drawW, -drawH], [-drawW, drawH], [drawW, drawH],
     ];
     for (const [ox, oy] of offsets) {
-      ctx.drawImage(offCanvas, state.panX + ox, state.panY + oy, drawW, drawH);
+      ctx.drawImage(sourceDrawable, state.panX + ox, state.panY + oy, drawW, drawH);
     }
     ctx.globalAlpha = 1.0;
   }
 
-  // Main Loom Grid
+  // Main Loom Grid / Woven Cloth Simulation
   ctx.shadowColor = "rgba(0,0,0,0.12)";
   ctx.shadowBlur = 14;
-  ctx.drawImage(offCanvas, state.panX, state.panY, drawW, drawH);
+  ctx.drawImage(sourceDrawable, state.panX, state.panY, drawW, drawH);
   ctx.shadowBlur = 0;
 
-  // Draw subtle pixel grid when zoomed in >= 5px
-  if (state.showGrid && cellW >= 5 && cellH >= 5) {
+  // Draw subtle pixel grid when zoomed in >= 5px (grid/woven modes)
+  if (state.viewMode !== "cloth" && state.showGrid && cellW >= 5 && cellH >= 5) {
     const startX = Math.max(0, Math.floor(-state.panX / cellW));
     const endX = Math.min(w, Math.ceil((viewW - state.panX) / cellW));
     const startY = Math.max(0, Math.floor(-state.panY / cellH));
@@ -543,6 +922,11 @@ function renderStudio() {
     }
   }
 
+  // Interactive Cubic Bezier Curve Preview + Anchors & Tangent Handles (Ref Video 00:35-00:46)
+  if (state.bezierCurve) {
+    renderStudioBezierOverlay(ctx, cellW, cellH);
+  }
+
   ctx.restore();
   renderRulers(viewW, viewH, cellW, cellH);
 }
@@ -588,6 +972,10 @@ function updateStatusBar() {
   if (!state.project) return;
   $("statusGridSize").textContent = `${state.project.width} × ${state.project.height} cells`;
   $("statusZoom").textContent = `${Math.round(state.zoom * 100)}%`;
+  if (state.viewMode === "cloth") {
+    $("statusToolHint").textContent = "Cloth Look · Drag to pan · Scroll or +/− to zoom";
+    return;
+  }
   const hints = {
     pencil: state.snapToShape ? "Pencil · Draw & pause to Snap to Shape" : "Pencil · Freehand pixel draw",
     eraser: "Eraser · Click or drag to clear to ground",
@@ -754,6 +1142,175 @@ function drawBresenham(x0, y0, x1, y1, colorIdx) {
   }
 }
 
+function mirrorCellCoords(cx, cy, w, h, sym = state.symmetry) {
+  const res = [[cx, cy]];
+  if (sym === "h" || sym === "quad") res.push([w - 1 - cx, cy]);
+  if (sym === "v" || sym === "quad") res.push([cx, h - 1 - cy]);
+  if (sym === "quad") res.push([w - 1 - cx, h - 1 - cy]);
+  return res;
+}
+
+function rasterizeCubicBezierCells(p0, c1, c2, p3) {
+  const span =
+    Math.hypot(p3.x - p0.x, p3.y - p0.y) +
+    Math.hypot(c1.x - p0.x, c1.y - p0.y) +
+    Math.hypot(c2.x - c1.x, c2.y - c1.y) +
+    Math.hypot(p3.x - c2.x, p3.y - c2.y);
+  const steps = Math.max(24, Math.min(256, Math.ceil(span * 1.8)));
+  const seen = new Set();
+  const pts = [];
+  let px = Math.round(p0.x);
+  let py = Math.round(p0.y);
+  const pushBresenham = (x0, y0, x1, y1) => {
+    let dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
+    let sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy, cx = x0, cy = y0;
+    while (true) {
+      const k = `${cx},${cy}`;
+      if (!seen.has(k)) { seen.add(k); pts.push([cx, cy]); }
+      if (cx === x1 && cy === y1) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; cx += sx; }
+      if (e2 <= dx) { err += dx; cy += sy; }
+    }
+  };
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const mt = 1 - t;
+    const nx = Math.round(mt * mt * mt * p0.x + 3 * mt * mt * t * c1.x + 3 * mt * t * t * c2.x + t * t * t * p3.x);
+    const ny = Math.round(mt * mt * mt * p0.y + 3 * mt * mt * t * c1.y + 3 * mt * t * t * c2.y + t * t * t * p3.y);
+    pushBresenham(px, py, nx, ny);
+    px = nx; py = ny;
+  }
+  return pts;
+}
+
+function renderStudioBezierOverlay(ctx, cellW, cellH) {
+  const b = state.bezierCurve;
+  if (!b || !state.project) return;
+  const w = state.project.width, h = state.project.height;
+  const colorHex = state.project.palette[state.primaryIdx] || "#111315";
+  const basePts = rasterizeCubicBezierCells(b.p0, b.c1, b.c2, b.p3);
+
+  ctx.fillStyle = colorHex;
+  for (const [bx, by] of basePts) {
+    for (const [mx, my] of mirrorCellCoords(bx, by, w, h, state.symmetry)) {
+      if (mx >= 0 && my >= 0 && mx < w && my < h) {
+        ctx.fillRect(state.panX + mx * cellW, state.panY + my * cellH, Math.max(1, cellW), Math.max(1, cellH));
+        if (state.primaryIdx === 0) {
+          ctx.strokeStyle = "rgba(37, 99, 235, 0.55)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(state.panX + mx * cellW, state.panY + my * cellH, Math.max(1, cellW), Math.max(1, cellH));
+        }
+      }
+    }
+  }
+
+  const toScr = (pt) => [state.panX + (pt.x + 0.5) * cellW, state.panY + (pt.y + 0.5) * cellH];
+  const [sx0, sy0] = toScr(b.p0);
+  const [sc1x, sc1y] = toScr(b.c1);
+  const [sc2x, sc2y] = toScr(b.c2);
+  const [sx3, sy3] = toScr(b.p3);
+
+  // Tangent handle arms
+  ctx.strokeStyle = "rgba(22, 163, 74, 0.85)";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(sx0, sy0); ctx.lineTo(sc1x, sc1y);
+  ctx.moveTo(sx3, sy3); ctx.lineTo(sc2x, sc2y);
+  ctx.stroke();
+
+  // Green circular tangent handles
+  for (const [hx, hy] of [[sc1x, sc1y], [sc2x, sc2y]]) {
+    ctx.fillStyle = "#16a34a";
+    if (typeof ctx.arc === "function") {
+      ctx.beginPath();
+      ctx.arc(hx, hy, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else {
+      ctx.fillRect(hx - 4, hy - 4, 8, 8);
+    }
+  }
+
+  // Blue square anchors
+  for (const [ax, ay] of [[sx0, sy0], [sx3, sy3]]) {
+    ctx.fillStyle = "#2563eb";
+    ctx.fillRect(ax - 5.5, ay - 5.5, 11, 11);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(ax - 5.5, ay - 5.5, 11, 11);
+  }
+}
+
+function hitTestStudioBezier(clientX, clientY) {
+  if (!state.bezierCurve || !state.project) return null;
+  const rect = $("canvasViewport").getBoundingClientRect();
+  const mx = clientX - rect.left, my = clientY - rect.top;
+  const { cellW, cellH } = getCanvasCellSize();
+  for (const key of ["p0", "p3", "c1", "c2"]) {
+    const pt = state.bezierCurve[key];
+    const hx = state.panX + (pt.x + 0.5) * cellW;
+    const hy = state.panY + (pt.y + 0.5) * cellH;
+    if (Math.hypot(mx - hx, my - hy) <= 13) return key;
+  }
+  return null;
+}
+
+function commitStudioBezier() {
+  if (!state.bezierCurve || !state.project) return;
+  const b = state.bezierCurve;
+  state.preStrokeGrid = state.grid.slice();
+  const pts = rasterizeCubicBezierCells(b.p0, b.c1, b.c2, b.p3);
+  for (const [px, py] of pts) {
+    stampBrushAt(px, py, state.primaryIdx);
+  }
+  state.bezierCurve = null;
+  $("studioBezierBar")?.classList.add("hidden");
+  renderStudio();
+  syncProjectToBackend(true);
+  showToast("Applied Bezier Curve cleanly");
+}
+
+function cancelStudioBezier() {
+  state.bezierCurve = null;
+  $("studioBezierBar")?.classList.add("hidden");
+  renderStudio();
+}
+
+function _floodFillSingleSeed(sx, sy, targetColor, w, h) {
+  const oldColor = state.grid[sy * w + sx];
+  if (oldColor === targetColor) return 0;
+  const locked = new Set(state.project.locked_indices || []);
+  if (locked.has(oldColor)) return -1;
+  const queue = [sy * w + sx];
+  const seen = new Uint8Array(w * h);
+  seen[sy * w + sx] = 1;
+  let count = 0;
+  while (queue.length > 0) {
+    const pos = queue.pop();
+    state.grid[pos] = targetColor;
+    count++;
+    const x = pos % w;
+    const y = (pos - x) / w;
+    const neighbors = [
+      x > 0 ? pos - 1 : -1,
+      x + 1 < w ? pos + 1 : -1,
+      y > 0 ? pos - w : -1,
+      y + 1 < h ? pos + w : -1,
+    ];
+    for (const np of neighbors) {
+      if (np >= 0 && !seen[np] && state.grid[np] === oldColor) {
+        seen[np] = 1;
+        queue.push(np);
+      }
+    }
+  }
+  return count;
+}
+
 function floodFillAt(sx, sy, targetColor, replaceEntireCanvas = false) {
   const w = state.project.width;
   const h = state.project.height;
@@ -773,25 +1330,9 @@ function floodFillAt(sx, sy, targetColor, replaceEntireCanvas = false) {
     return;
   }
 
-  const queue = [sy * w + sx];
-  const seen = new Uint8Array(w * h);
-  seen[sy * w + sx] = 1;
-  while (queue.length > 0) {
-    const pos = queue.pop();
-    state.grid[pos] = targetColor;
-    const x = pos % w;
-    const y = (pos - x) / w;
-    const neighbors = [
-      x > 0 ? pos - 1 : -1,
-      x + 1 < w ? pos + 1 : -1,
-      y > 0 ? pos - w : -1,
-      y + 1 < h ? pos + w : -1,
-    ];
-    for (const np of neighbors) {
-      if (np >= 0 && !seen[np] && state.grid[np] === oldColor) {
-        seen[np] = 1;
-        queue.push(np);
-      }
+  for (const [mx, my] of mirrorCellCoords(sx, sy, w, h, state.symmetry)) {
+    if (mx >= 0 && mx < w && my >= 0 && my < h) {
+      _floodFillSingleSeed(mx, my, targetColor, w, h);
     }
   }
 }
@@ -911,6 +1452,9 @@ async function runOptimizer(endpoint, payload = {}, toastMsg = "Applied!") {
   return res;
 }
 
+const jaalOffCanvas = document.createElement("canvas");
+const jaalOffCtx = jaalOffCanvas.getContext("2d");
+
 async function openJaalModal() {
   if (!state.project) return;
   await syncProjectToBackend(false);
@@ -923,7 +1467,9 @@ async function openJaalModal() {
   state.jaalSelectedIds = new Set(res.motifs.map((m) => m.motif_id));
   $("jaalMotifCount").textContent = res.motifs.length;
   renderJaalMotifTray();
+  jaalPanZoom?.resetToFit();
   $("modalJaal").classList.remove("hidden");
+  requestAnimationFrame(() => jaalPanZoom?.onVisible());
   await generateJaalPreview();
 }
 
@@ -947,6 +1493,36 @@ function renderJaalMotifTray() {
   });
 }
 
+function rebuildJaalBuffer() {
+  if (!state.project || !state.jaalPreviewGrid) return;
+  const w = state.project.width;
+  const h = state.project.height;
+  const showOrange = $("chkJaalOrange").checked;
+  const palRgb = state.project.palette.map(hexToRgbTuple);
+
+  if (jaalOffCanvas.width !== w || jaalOffCanvas.height !== h) {
+    jaalOffCanvas.width = w;
+    jaalOffCanvas.height = h;
+  }
+  const imgData = jaalOffCtx.createImageData(w, h);
+  for (let i = 0; i < state.jaalPreviewGrid.length; i++) {
+    const p = i * 4;
+    if (showOrange && state.jaalNewMask[i]) {
+      imgData.data[p] = 249;
+      imgData.data[p + 1] = 115;
+      imgData.data[p + 2] = 22;
+      imgData.data[p + 3] = 255;
+    } else {
+      const c = palRgb[state.jaalPreviewGrid[i]] || [255, 255, 255];
+      imgData.data[p] = c[0];
+      imgData.data[p + 1] = c[1];
+      imgData.data[p + 2] = c[2];
+      imgData.data[p + 3] = 255;
+    }
+  }
+  jaalOffCtx.putImageData(imgData, 0, 0);
+}
+
 async function generateJaalPreview() {
   if (!state.project) return;
   $("jaalStatsText").textContent = "Packing sub-motifs seamlessly…";
@@ -966,54 +1542,69 @@ async function generateJaalPreview() {
   state.jaalPreviewGrid = b64ToUint8(res.grid_b64);
   state.jaalNewMask = b64ToUint8(res.new_copies_mask_b64);
   $("jaalStatsText").textContent = `${res.copies_placed} copies · free ground ${res.free_ground_before_pct}% → ${res.free_ground_after_pct}% (${res.elapsed_ms} ms)`;
-  renderJaalPreviewCanvas();
+  rebuildJaalBuffer();
+  jaalPanZoom?.onContentChanged();
 }
 
 function renderJaalPreviewCanvas() {
-  if (!state.project || !state.jaalPreviewGrid) return;
+  if (!state.project || !state.jaalPreviewGrid || !jaalPanZoom) return;
   const w = state.project.width;
   const h = state.project.height;
-  const showOrange = $("chkJaalOrange").checked;
   const tiled = $("chkJaalTile2x2").checked;
-  const palRgb = state.project.palette.map(hexToRgbTuple);
-
-  const tmp = document.createElement("canvas");
-  tmp.width = w;
-  tmp.height = h;
-  const tctx = tmp.getContext("2d");
-  const imgData = tctx.createImageData(w, h);
-  for (let i = 0; i < state.jaalPreviewGrid.length; i++) {
-    const p = i * 4;
-    if (showOrange && state.jaalNewMask[i]) {
-      imgData.data[p] = 249;
-      imgData.data[p + 1] = 115;
-      imgData.data[p + 2] = 22;
-      imgData.data[p + 3] = 255;
-    } else {
-      const c = palRgb[state.jaalPreviewGrid[i]] || [255, 255, 255];
-      imgData.data[p] = c[0];
-      imgData.data[p + 1] = c[1];
-      imgData.data[p + 2] = c[2];
-      imgData.data[p + 3] = 255;
-    }
-  }
-  tctx.putImageData(imgData, 0, 0);
-
   const jc = $("jaalPreviewCanvas");
-  jc.width = tiled ? Math.min(840, w * 2) : Math.min(540, w);
-  jc.height = Math.round((jc.width / w) * h);
-  const ctx = jc.getContext("2d");
-  ctx.imageSmoothingEnabled = false;
-  if (tiled) {
-    const hw = jc.width / 2;
-    const hh = jc.height / 2;
-    ctx.drawImage(tmp, 0, 0, hw, hh);
-    ctx.drawImage(tmp, hw, 0, hw, hh);
-    ctx.drawImage(tmp, 0, hh, hw, hh);
-    ctx.drawImage(tmp, hw, hh, hw, hh);
-  } else {
-    ctx.drawImage(tmp, 0, 0, jc.width, jc.height);
+  const vp = $("jaalPreviewViewport");
+  const rect = vp.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  const targetW = Math.floor(rect.width * dpr);
+  const targetH = Math.floor(rect.height * dpr);
+  if (jc.width !== targetW || jc.height !== targetH) {
+    jc.width = targetW;
+    jc.height = targetH;
   }
+
+  const { zoom, panX, panY } = jaalPanZoom.state;
+  const tileW = w * zoom;
+  const tileH = h * zoom;
+  const totalW = tiled ? tileW * 2 : tileW;
+  const totalH = tiled ? tileH * 2 : tileH;
+
+  const ctx = jc.getContext("2d");
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = "#eae6dc";
+  ctx.fillRect(0, 0, rect.width, rect.height);
+  ctx.imageSmoothingEnabled = false;
+
+  ctx.shadowColor = "rgba(0,0,0,0.12)";
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(panX, panY, totalW, totalH);
+  ctx.shadowBlur = 0;
+
+  if (tiled) {
+    ctx.drawImage(jaalOffCanvas, panX, panY, tileW, tileH);
+    ctx.drawImage(jaalOffCanvas, panX + tileW, panY, tileW, tileH);
+    ctx.drawImage(jaalOffCanvas, panX, panY + tileH, tileW, tileH);
+    ctx.drawImage(jaalOffCanvas, panX + tileW, panY + tileH, tileW, tileH);
+    ctx.strokeStyle = "rgba(197, 155, 39, 0.85)";
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(panX + tileW, panY);
+    ctx.lineTo(panX + tileW, panY + totalH);
+    ctx.moveTo(panX, panY + tileH);
+    ctx.lineTo(panX + totalW, panY + tileH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else {
+    ctx.drawImage(jaalOffCanvas, panX, panY, tileW, tileH);
+  }
+
+  ctx.strokeStyle = "rgba(15, 81, 50, 0.45)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(panX, panY, totalW, totalH);
+  ctx.restore();
 }
 
 /* ==================== SINGLE-LINE CAD PUNCH CARD ==================== */
@@ -1054,13 +1645,21 @@ function schedulePunchPreview() {
   punchDebounce = setTimeout(refreshPunchCardPreview, 160);
 }
 
+const punchOffCanvas = document.createElement("canvas");
+const punchOffCtx = punchOffCanvas.getContext("2d");
+
 function enterPunchCardMode(mode = "upload") {
   state.punchSourceMode = mode;
   $("stepBtnPunchCard").disabled = false;
   const src = getPunchSourceAspect();
   if (src.orig) {
-    $("punchOrigImg").src = src.orig;
+    punchOrigPanZoom?.setSrc(src.orig);
+  } else if (state.project) {
+    rebuildOffscreenBuffer();
+    punchOrigPanZoom?.setSrc(offCanvas.toDataURL("image/png"));
   }
+  punchPanZoom?.resetToFit();
+  punchOrigPanZoom?.resetToFit();
   syncPunchDimensionsFromPreset();
   setStep("punchcard");
   refreshPunchCardPreview();
@@ -1081,10 +1680,39 @@ function buildPunchPayload() {
     auto_shape_fit: $("chkPunchAutoShapeFit").checked,
     max_gap_px: parseInt($("rngPunchMaxGap").value, 10) || 8,
     shape_fit_strength: parseInt($("rngPunchShapeFit").value, 10) / 100,
+    mirror_axis: $("punchMirrorAxis")?.value || "none",
+    fill_closed_motifs: dotMode === "silhouette_cuts",
     match_cloth_shape: $("chkPunchMatchCloth").checked,
     ink_color: state.punchInkColor,
     loom: getPunchLoom(),
   };
+}
+
+function rebuildPunchBuffer() {
+  if (!state.punchGrid) return;
+  const w = state.punchWidth;
+  const h = state.punchHeight;
+  const [ir, ig, ib] = hexToRgbTuple(state.punchInkColor);
+  if (punchOffCanvas.width !== w || punchOffCanvas.height !== h) {
+    punchOffCanvas.width = w;
+    punchOffCanvas.height = h;
+  }
+  const imgData = punchOffCtx.createImageData(w, h);
+  for (let i = 0; i < state.punchGrid.length; i++) {
+    const p = i * 4;
+    if (state.punchGrid[i] > 0) {
+      imgData.data[p] = ir;
+      imgData.data[p + 1] = ig;
+      imgData.data[p + 2] = ib;
+      imgData.data[p + 3] = 255;
+    } else {
+      imgData.data[p] = 255;
+      imgData.data[p + 1] = 255;
+      imgData.data[p + 2] = 255;
+      imgData.data[p + 3] = 255;
+    }
+  }
+  punchOffCtx.putImageData(imgData, 0, 0);
 }
 
 async function refreshPunchCardPreview() {
@@ -1106,80 +1734,94 @@ async function refreshPunchCardPreview() {
     $("punchShapeFitReport").textContent = payload.auto_shape_fit
       ? `AI Shape Fit: ${d.gaps_bridged} gaps healed · ${d.shapes_refined} curves smoothed`
       : "AI Shape Fit off (raw traced skeleton).";
-    renderPunchCardCanvas();
+    rebuildPunchBuffer();
+    punchPanZoom?.onContentChanged();
   } catch (err) {
     $("punchDimBadge").textContent = err.message || "Preview error";
   }
 }
 
 function renderPunchCardCanvas() {
-  if (!state.punchGrid) return;
+  if (!state.punchGrid || !punchPanZoom) return;
   const w = state.punchWidth;
   const h = state.punchHeight;
   const canvas = $("punchCardCanvas");
   const scrollWrap = $("punchOutputScroll");
   const rect = scrollWrap.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
 
-  const [ir, ig, ib] = hexToRgbTuple(state.punchInkColor);
-
-  // Build 1:1 offscreen bitmap
-  const tmp = document.createElement("canvas");
-  tmp.width = w;
-  tmp.height = h;
-  const tctx = tmp.getContext("2d");
-  const imgData = tctx.createImageData(w, h);
-  for (let i = 0; i < state.punchGrid.length; i++) {
-    const p = i * 4;
-    if (state.punchGrid[i] > 0) {
-      imgData.data[p] = ir;
-      imgData.data[p + 1] = ig;
-      imgData.data[p + 2] = ib;
-      imgData.data[p + 3] = 255;
-    } else {
-      imgData.data[p] = 255;
-      imgData.data[p + 1] = 255;
-      imgData.data[p + 2] = 255;
-      imgData.data[p + 3] = 255;
-    }
-  }
-  tctx.putImageData(imgData, 0, 0);
-
-  let scale = 1;
-  if (state.punchZoom === "fit") {
-    const availW = Math.max(240, rect.width - 28);
-    const availH = Math.max(200, rect.height - 28);
-    scale = Math.max(0.5, Math.min(availW / w, availH / h));
-  } else {
-    scale = parseFloat(state.punchZoom) || 2;
+  const dpr = window.devicePixelRatio || 1;
+  const targetW = Math.floor(rect.width * dpr);
+  const targetH = Math.floor(rect.height * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
   }
 
-  const dispW = Math.max(16, Math.round(w * scale));
-  const dispH = Math.max(16, Math.round(h * scale));
-  canvas.width = dispW;
-  canvas.height = dispH;
+  const { zoom, panX, panY } = punchPanZoom.state;
+  const drawW = w * zoom;
+  const drawH = h * zoom;
+
   const ctx = canvas.getContext("2d");
-  ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = "#FFFFFF";
-  ctx.fillRect(0, 0, dispW, dispH);
-  ctx.drawImage(tmp, 0, 0, dispW, dispH);
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = "#eae6dc";
+  ctx.fillRect(0, 0, rect.width, rect.height);
 
-  // Optional punch-card cell grid overlay when zoomed >= 3px per cell
-  if ($("chkPunchGridLines").checked && scale >= 3) {
-    ctx.beginPath();
-    ctx.strokeStyle = "rgba(15, 81, 50, 0.16)";
-    ctx.lineWidth = 0.7;
-    for (let x = 0; x <= w; x++) {
-      const sx = x * scale;
-      ctx.moveTo(sx, 0);
-      ctx.lineTo(sx, dispH);
+  ctx.shadowColor = "rgba(0,0,0,0.10)";
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(panX, panY, drawW, drawH);
+  ctx.shadowBlur = 0;
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(punchOffCanvas, panX, panY, drawW, drawH);
+
+  // Optional punch-card cell & 10-thread graph grid overlay when zoomed in
+  if ($("chkPunchGridLines").checked) {
+    const startX = Math.max(0, Math.floor(-panX / zoom));
+    const endX = Math.min(w, Math.ceil((rect.width - panX) / zoom));
+    const startY = Math.max(0, Math.floor(-panY / zoom));
+    const endY = Math.min(h, Math.ceil((rect.height - panY) / zoom));
+
+    if (zoom >= 4) {
+      ctx.beginPath();
+      ctx.strokeStyle = "rgba(15, 81, 50, 0.14)";
+      ctx.lineWidth = 0.7;
+      for (let x = startX; x <= endX; x++) {
+        const sx = panX + x * zoom;
+        ctx.moveTo(sx, panY + startY * zoom);
+        ctx.lineTo(sx, panY + endY * zoom);
+      }
+      for (let y = startY; y <= endY; y++) {
+        const sy = panY + y * zoom;
+        ctx.moveTo(panX + startX * zoom, sy);
+        ctx.lineTo(panX + endX * zoom, sy);
+      }
+      ctx.stroke();
     }
-    for (let y = 0; y <= h; y++) {
-      const sy = y * scale;
-      ctx.moveTo(0, sy);
-      ctx.lineTo(dispW, sy);
+    if (zoom >= 2.5) {
+      ctx.beginPath();
+      ctx.strokeStyle = "rgba(15, 81, 50, 0.28)";
+      ctx.lineWidth = 1.0;
+      for (let x = Math.ceil(startX / 10) * 10; x <= endX; x += 10) {
+        const sx = panX + x * zoom;
+        ctx.moveTo(sx, panY + startY * zoom);
+        ctx.lineTo(sx, panY + endY * zoom);
+      }
+      for (let y = Math.ceil(startY / 10) * 10; y <= endY; y += 10) {
+        const sy = panY + y * zoom;
+        ctx.moveTo(panX + startX * zoom, sy);
+        ctx.lineTo(panX + endX * zoom, sy);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
+
+  ctx.strokeStyle = "rgba(15, 81, 50, 0.45)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(panX, panY, drawW, drawH);
+  ctx.restore();
 }
 
 async function convertAndExportPunchCard(formatId, openInStudio = false) {
@@ -1200,7 +1842,55 @@ async function convertAndExportPunchCard(formatId, openInStudio = false) {
   await downloadFormat(formatId);
 }
 
+async function openPunchInOnePxCAD() {
+  const payload = buildPunchPayload();
+  if (!payload.upload_id && !payload.project_id) return;
+  if (!state.punchGrid) {
+    await refreshPunchCardPreview();
+    if (!state.punchGrid) return;
+  }
+  const u8b64 = btoa(String.fromCharCode.apply(null, state.punchGrid));
+  const data = await apiJson("/api/onepx/from-grid", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      width: state.punchWidth,
+      height: state.punchHeight,
+      grid_b64: u8b64,
+      name: `${state.uploadInfo?.filename?.replace(/\.[^.]+$/, "") || "SingleLine"}_1Px`,
+      mirror_mode: payload.mirror_axis && payload.mirror_axis !== "none" ? payload.mirror_axis : "none",
+      calibration: {
+        epi: payload.loom?.epi || 100,
+        ppi: payload.loom?.ppi || 100,
+        total_hooks: Math.max(400, state.punchWidth),
+      },
+    }),
+  });
+  window.DotlineOnePx?.applyProjectResponse(data, true);
+  setStep("onepx");
+  showToast("Single-Line design loaded in 1-Px CAD Studio (Bezier + Mirror + Gaps)!");
+}
+
 /* ==================== EXPORT MODAL & DOWNLOAD ==================== */
+async function refreshExportPreview() {
+  if (!state.project) return;
+  const pid = state.project.project_id;
+  const seq = ++state.exportFetchSeq;
+  const trueDensity = $("chkExportTrueDensity").checked;
+  const weaveTexture = $("chkExportWeaveTex").checked;
+  const c = state.project.cloth;
+  $("exportPreviewMeta").textContent = "Rendering export preview…";
+  await syncProjectToBackend(false);
+  const res = await apiJson(`/api/project/${pid}/cloth-preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ true_density: trueDensity, weave_texture: weaveTexture }),
+  });
+  if (seq !== state.exportFetchSeq || $("modalExport").classList.contains("hidden")) return;
+  exportPanZoom?.setSrc(res.preview_b64);
+  $("exportPreviewMeta").textContent = `${c.ends}×${c.picks} cells · ${trueDensity ? `${c.epi}×${c.ppi} True Cloth` : "1:1 Grid"} · ${weaveTexture ? "Silk Weave" : "Flat Crisp"}`;
+}
+
 function openExportModal() {
   if (!state.project) return;
   const c = state.project.cloth;
@@ -1223,7 +1913,13 @@ function openExportModal() {
   $("exportFormatGrid").querySelectorAll("button[data-fmt]").forEach((btn) => {
     btn.addEventListener("click", () => downloadFormat(btn.dataset.fmt));
   });
+
+  rebuildOffscreenBuffer();
+  exportPanZoom?.resetToFit();
+  exportPanZoom?.setSrc(offCanvas.toDataURL("image/png"));
   $("modalExport").classList.remove("hidden");
+  requestAnimationFrame(() => exportPanZoom?.onVisible());
+  refreshExportPreview();
 }
 
 async function downloadFormat(formatId) {
@@ -1274,12 +1970,75 @@ function setActiveSegmented(container, attrName, value) {
   });
 }
 
+function getActiveZoomTarget() {
+  if (!$("modalExport").classList.contains("hidden")) {
+    return {
+      zoomIn: () => exportPanZoom?.zoomBy(1.25),
+      zoomOut: () => exportPanZoom?.zoomBy(0.8),
+      fit: () => exportPanZoom?.fit(),
+    };
+  }
+  if (!$("modalJaal").classList.contains("hidden")) {
+    return {
+      zoomIn: () => jaalPanZoom?.zoomBy(1.25),
+      zoomOut: () => jaalPanZoom?.zoomBy(0.8),
+      fit: () => jaalPanZoom?.fit(),
+    };
+  }
+  if ($("viewSetup").classList.contains("active")) {
+    return {
+      zoomIn: () => setupPanZoom?.zoomBy(1.25),
+      zoomOut: () => setupPanZoom?.zoomBy(0.8),
+      fit: () => setupPanZoom?.fit(),
+    };
+  }
+  if ($("viewPunchCard").classList.contains("active")) {
+    return {
+      zoomIn: () => punchPanZoom?.zoomBy(1.25),
+      zoomOut: () => punchPanZoom?.zoomBy(0.8),
+      fit: () => punchPanZoom?.fitWithPeer(),
+    };
+  }
+  if ($("viewOnePx").classList.contains("active") && window.DotlineOnePx) {
+    return {
+      zoomIn: () => window.DotlineOnePx.zoomIn(),
+      zoomOut: () => window.DotlineOnePx.zoomOut(),
+      fit: () => window.DotlineOnePx.fit(),
+    };
+  }
+  if ($("viewStudio").classList.contains("active")) {
+    return {
+      zoomIn: () => zoomStudioAroundCenter(state.zoom * 1.25),
+      zoomOut: () => zoomStudioAroundCenter(state.zoom * 0.8),
+      fit: () => {
+        fitCanvasToViewport();
+        renderStudio();
+      },
+    };
+  }
+  return null;
+}
+
 function bindEvents() {
   window.addEventListener("resize", () => {
-    if ($("viewStudio").classList.contains("active")) {
+    if ($("viewSetup").classList.contains("active")) setupPanZoom?.onVisible();
+    if ($("viewPunchCard").classList.contains("active")) {
+      punchPanZoom?.onVisible();
+      if (state.punchViewTab === "compare") punchOrigPanZoom?.onVisible();
+    }
+    if ($("viewOnePx").classList.contains("active") && window.DotlineOnePx) {
+    return {
+      zoomIn: () => window.DotlineOnePx.zoomIn(),
+      zoomOut: () => window.DotlineOnePx.zoomOut(),
+      fit: () => window.DotlineOnePx.fit(),
+    };
+  }
+  if ($("viewStudio").classList.contains("active")) {
       resizeCanvasViewport();
       renderStudio();
     }
+    if (!$("modalJaal").classList.contains("hidden")) jaalPanZoom?.onVisible();
+    if (!$("modalExport").classList.contains("hidden")) exportPanZoom?.onVisible();
   });
 
   $("btnHomeBrand").addEventListener("click", () => setStep("upload"));
@@ -1287,6 +2046,7 @@ function bindEvents() {
   $("stepBtnSetup").addEventListener("click", () => !($("stepBtnSetup").disabled) && setStep("setup"));
   $("stepBtnPunchCard").addEventListener("click", () => !($("stepBtnPunchCard").disabled) && setStep("punchcard"));
   $("stepBtnStudio").addEventListener("click", () => !($("stepBtnStudio").disabled) && setStep("studio"));
+  $("stepBtnOnePx").addEventListener("click", () => setStep("onepx"));
 
   // File Drop & Browse
   $("btnBrowseFile").addEventListener("click", () => {
@@ -1310,14 +2070,10 @@ function bindEvents() {
     state.punchViewTab = b.dataset.ptab;
     setActiveSegmented($("punchViewTabs"), "ptab", state.punchViewTab);
     $("punchOrigWrap").classList.toggle("hidden", state.punchViewTab !== "compare");
-    requestAnimationFrame(() => renderPunchCardCanvas());
-  });
-  $("punchZoomGroup").addEventListener("click", (e) => {
-    const b = e.target.closest(".seg-btn");
-    if (!b) return;
-    state.punchZoom = b.dataset.pz;
-    setActiveSegmented($("punchZoomGroup"), "pz", state.punchZoom);
-    renderPunchCardCanvas();
+    requestAnimationFrame(() => {
+      punchPanZoom?.onVisible();
+      if (state.punchViewTab === "compare") punchOrigPanZoom?.onVisible();
+    });
   });
   $("chkPunchGridLines").addEventListener("change", () => renderPunchCardCanvas());
   document.querySelectorAll('input[name="punchDotMode"]').forEach((r) => {
@@ -1369,12 +2125,15 @@ function bindEvents() {
     if (!b) return;
     state.punchInkColor = b.dataset.ink;
     setActiveSegmented($("punchInkGroup"), "ink", state.punchInkColor);
+    rebuildPunchBuffer();
     renderPunchCardCanvas();
   });
   $("btnPunchExport1Bit").addEventListener("click", () => convertAndExportPunchCard("bmp_1bit", false));
   document.querySelectorAll("button[data-pfmt]").forEach((b) => {
     b.addEventListener("click", () => convertAndExportPunchCard(b.dataset.pfmt, false));
   });
+  $("punchMirrorAxis")?.addEventListener("change", schedulePunchPreview);
+  $("btnPunchOpenOnePx")?.addEventListener("click", openPunchInOnePxCAD);
   $("btnPunchOpenStudio").addEventListener("click", () => convertAndExportPunchCard("bmp_1bit", true));
   $("fileInput").addEventListener("change", (e) => {
     if (e.target.files[0]) handleFileUpload(e.target.files[0]);
@@ -1486,17 +2245,12 @@ function bindEvents() {
     if (!b) return;
     state.viewMode = b.dataset.view;
     setActiveSegmented($("viewModeGroup"), "view", state.viewMode);
-    if (state.viewMode === "cloth" && state.project) {
-      await syncProjectToBackend(false);
-      const res = await apiJson(`/api/project/${state.project.project_id}/cloth-preview`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ true_density: true, weave_texture: true }),
-      });
-      $("clothOverlayImg").src = res.preview_b64;
-    }
+    updateCanvasCursor();
     fitCanvasToViewport();
     renderStudio();
+    if (state.viewMode === "cloth" && state.project) {
+      await fetchClothPreviewForStudio();
+    }
   });
 
   $("btnToggleRepeat").addEventListener("click", () => {
@@ -1506,12 +2260,15 @@ function bindEvents() {
   });
 
   $("btnOpenExport").addEventListener("click", openExportModal);
+  $("chkExportTrueDensity").addEventListener("change", refreshExportPreview);
+  $("chkExportWeaveTex").addEventListener("change", refreshExportPreview);
 
   // Tool Dock
   $("toolDock").querySelectorAll(".tool-btn[data-tool]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.tool = btn.dataset.tool;
       $("toolDock").querySelectorAll(".tool-btn[data-tool]").forEach((b) => b.classList.toggle("active", b === btn));
+      updateCanvasCursor();
       updateStatusBar();
     });
     btn.addEventListener("contextmenu", (e) => {
@@ -1567,11 +2324,12 @@ function bindEvents() {
   vp.addEventListener("contextmenu", (e) => e.preventDefault());
 
   vp.addEventListener("mousedown", (e) => {
-    if (!state.project || state.viewMode === "cloth") return;
+    if (!state.project) return;
     state.lastStrokeRaw = null;
-    if (e.button === 1 || state.tool === "pan" || state.spaceDown) {
+    if (e.button === 1 || state.tool === "pan" || state.spaceDown || state.viewMode === "cloth") {
       state.isPanning = true;
       state.panStart = { x: e.clientX - state.panX, y: e.clientY - state.panY };
+      vp.classList.add("is-panning");
       return;
     }
 
@@ -1595,6 +2353,25 @@ function bindEvents() {
       floodFillAt(cell.x, cell.y, colorIdx, globalReplace);
       renderStudio();
       syncProjectToBackend(true);
+      return;
+    }
+
+    if (state.tool === "bezier") {
+      const hit = hitTestStudioBezier(e.clientX, e.clientY);
+      if (hit && state.bezierCurve) {
+        state.bezierCurve.activeHandle = hit;
+      } else {
+        if (state.bezierCurve) commitStudioBezier();
+        state.bezierCurve = {
+          p0: { x: cell.x, y: cell.y },
+          c1: { x: cell.x, y: cell.y },
+          c2: { x: cell.x, y: cell.y },
+          p3: { x: cell.x, y: cell.y },
+          activeHandle: "creating",
+        };
+        $("studioBezierBar")?.classList.remove("hidden");
+      }
+      renderStudio();
       return;
     }
 
@@ -1624,6 +2401,20 @@ function bindEvents() {
       state.cursorCell = cell;
       if (cell.x >= 0 && cell.y >= 0 && cell.x < state.project.width && cell.y < state.project.height) {
         $("statusCoords").textContent = `End ${cell.x + 1}, Pick ${cell.y + 1}`;
+      }
+      if (state.bezierCurve && state.bezierCurve.activeHandle) {
+        const b = state.bezierCurve;
+        const h = b.activeHandle;
+        if (h === "creating") {
+          b.p3 = { x: cell.x, y: cell.y };
+          const dx = b.p3.x - b.p0.x, dy = b.p3.y - b.p0.y;
+          b.c1 = { x: Math.round(b.p0.x + dx / 3 - dy * 0.16), y: Math.round(b.p0.y + dy / 3 + dx * 0.16) };
+          b.c2 = { x: Math.round(b.p0.x + (2 * dx) / 3 - dy * 0.16), y: Math.round(b.p0.y + (2 * dy) / 3 + dx * 0.16) };
+        } else {
+          b[h] = { x: cell.x, y: cell.y };
+        }
+        renderStudio();
+        return;
       }
       if (state.isDrawing) {
         const colorIdx = state.tool === "eraser" ? state.secondaryIdx : state.primaryIdx;
@@ -1657,6 +2448,11 @@ function bindEvents() {
     if (state.isPanning) {
       state.isPanning = false;
       state.panStart = null;
+      vp.classList.remove("is-panning");
+    }
+    if (state.bezierCurve && state.bezierCurve.activeHandle) {
+      state.bezierCurve.activeHandle = null;
+      renderStudio();
     }
     if (state.isDrawing) {
       state.isDrawing = false;
@@ -1667,11 +2463,12 @@ function bindEvents() {
 
   vp.addEventListener("wheel", (e) => {
     e.preventDefault();
+    const factor = computeWheelZoomFactor(e);
+    if (factor === 1) return;
     const rect = vp.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-    const factor = e.deltaY < 0 ? 1.14 : 0.88;
-    const newZoom = Math.max(0.2, Math.min(48, state.zoom * factor));
+    const newZoom = Math.max(0.05, Math.min(48, state.zoom * factor));
     const ratio = newZoom / state.zoom;
     state.panX = mx - (mx - state.panX) * ratio;
     state.panY = my - (my - state.panY) * ratio;
@@ -1681,8 +2478,9 @@ function bindEvents() {
   }, { passive: false });
 
   // Zoom Buttons
-  $("btnZoomIn").addEventListener("click", () => { state.zoom = Math.min(48, state.zoom * 1.25); updateStatusBar(); renderStudio(); });
-  $("btnZoomOut").addEventListener("click", () => { state.zoom = Math.max(0.2, state.zoom * 0.8); updateStatusBar(); renderStudio(); });
+  $("btnZoomIn").addEventListener("click", () => zoomStudioAroundCenter(state.zoom * 1.25));
+  $("btnZoomOut").addEventListener("click", () => zoomStudioAroundCenter(state.zoom * 0.8));
+  $("statusZoom").addEventListener("click", () => zoomStudioAroundCenter(1.0));
   $("btnZoomFit").addEventListener("click", () => { fitCanvasToViewport(); renderStudio(); });
   $("chkShowGrid").addEventListener("change", (e) => { state.showGrid = e.target.checked; renderStudio(); });
 
@@ -1693,16 +2491,53 @@ function bindEvents() {
       rasterizeSnappedSpec(state.snappedSpec, state.primaryIdx);
       renderStudio();
     }
+    const isTextInput = e.target.matches("input[type='text'], input[type='number'], input:not([type]), select, textarea");
+    if ((e.metaKey || e.ctrlKey) && !isTextInput) {
+      if (e.key === "=" || e.key === "+") {
+        const zt = getActiveZoomTarget();
+        if (zt) { e.preventDefault(); zt.zoomIn(); return; }
+      } else if (e.key === "-" || e.key === "_") {
+        const zt = getActiveZoomTarget();
+        if (zt) { e.preventDefault(); zt.zoomOut(); return; }
+      } else if (e.key === "0") {
+        const zt = getActiveZoomTarget();
+        if (zt) { e.preventDefault(); zt.fit(); return; }
+      }
+    }
     if (e.target.matches("input, select, textarea")) return;
-    if (e.code === "Space") state.spaceDown = true;
+    if (e.key === "=" || e.key === "+") {
+      const zt = getActiveZoomTarget();
+      if (zt) { e.preventDefault(); zt.zoomIn(); return; }
+    } else if (e.key === "-") {
+      const zt = getActiveZoomTarget();
+      if (zt) { e.preventDefault(); zt.zoomOut(); return; }
+    } else if (e.key === "0") {
+      const zt = getActiveZoomTarget();
+      if (zt) { e.preventDefault(); zt.fit(); return; }
+    }
+    if (!$("viewStudio").classList.contains("active")) return;
+    if (e.code === "Space") {
+      state.spaceDown = true;
+      updateCanvasCursor();
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
       if (e.shiftKey) $("btnRedo").click();
       else $("btnUndo").click();
       return;
     }
-    const keyTool = { b: "pencil", e: "eraser", f: "fill", q: "replace", i: "eyedropper", h: "pan" };
+    const keyTool = { b: "pencil", e: "eraser", f: "fill", q: "replace", u: "bezier", i: "eyedropper", h: "pan" };
     const k = e.key.toLowerCase();
+    if (e.key === "Enter" && state.bezierCurve) {
+      e.preventDefault();
+      commitStudioBezier();
+      return;
+    }
+    if (e.key === "Escape" && state.bezierCurve) {
+      e.preventDefault();
+      cancelStudioBezier();
+      return;
+    }
     if (keyTool[k]) {
       const btn = $("toolDock").querySelector(`.tool-btn[data-tool="${keyTool[k]}"]`);
       if (btn) btn.click();
@@ -1712,7 +2547,10 @@ function bindEvents() {
   });
   window.addEventListener("keyup", (e) => {
     state.shiftDown = e.shiftKey;
-    if (e.code === "Space") state.spaceDown = false;
+    if (e.code === "Space") {
+      state.spaceDown = false;
+      updateCanvasCursor();
+    }
   });
 
   // Inspector Tabs
@@ -1764,6 +2602,11 @@ function bindEvents() {
   $("btnDespeckle").addEventListener("click", () =>
     runOptimizer("despeckle", { min_speck_size: 4 }, "Removed stray dust dots!")
   );
+  $("btnStudioSilhouetteCuts")?.addEventListener("click", () =>
+    runOptimizer("silhouette-cuts", { fill_index: state.primaryIdx || 1, cut_width: 1 }, "Converted enclosed 1-px outlines into Motif Fills + 1-Px Ground Cuts!")
+  );
+  $("btnStudioBezierCommit")?.addEventListener("click", commitStudioBezier);
+  $("btnStudioBezierCancel")?.addEventListener("click", cancelStudioBezier);
 
   $("btnCheckFloats").addEventListener("click", async () => {
     if (!state.project) return;
@@ -1821,8 +2664,11 @@ function bindEvents() {
   });
   $("btnJaalPreview").addEventListener("click", generateJaalPreview);
   $("btnJaalShuffle").addEventListener("click", () => { state.jaalSeed += 17; generateJaalPreview(); });
-  $("chkJaalOrange").addEventListener("change", renderJaalPreviewCanvas);
-  $("chkJaalTile2x2").addEventListener("change", renderJaalPreviewCanvas);
+  $("chkJaalOrange").addEventListener("change", () => {
+    rebuildJaalBuffer();
+    renderJaalPreviewCanvas();
+  });
+  $("chkJaalTile2x2").addEventListener("change", () => jaalPanZoom?.onContentChanged());
   $("btnJaalApply").addEventListener("click", async () => {
     const res = await apiJson(`/api/project/${state.project.project_id}/jaal/apply`, { method: "POST" });
     loadProject(res.project, true);

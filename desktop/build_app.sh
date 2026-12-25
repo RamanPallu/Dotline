@@ -9,6 +9,15 @@ RES_DIR="${APP_DIR}/Contents/Resources"
 mkdir -p "${MACOS_DIR}" "${RES_DIR}"
 cp "${ROOT_DIR}/desktop/Info.plist" "${APP_DIR}/Contents/Info.plist"
 
+echo "Building Native C11 Bit-Packed CAD Engine (dl_core.dylib)..."
+clang \
+  -O3 \
+  -std=c11 \
+  -Wall -Wextra -Werror \
+  -fPIC -shared \
+  "${ROOT_DIR}/dotline/native/dl_core.c" \
+  -o "${ROOT_DIR}/dotline/native/dl_core.dylib"
+
 clang \
   -fobjc-arc \
   -fmodules \

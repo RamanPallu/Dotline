@@ -26,6 +26,7 @@ from dotline.engine import (
     build_loom_project_from_image,
     build_punch_card_project,
     clean_outlines_grid,
+    convert_outline_to_silhouette_cuts,
     decode_image_bytes,
     extract_drawing_preview,
     extract_single_line_punch_card,
@@ -42,6 +43,7 @@ from dotline.formats import (
     parse_ep_card,
     parse_wif,
 )
+from dotline.onepx import onepx_bp
 from dotline.samples import SAMPLES_CATALOG, get_sample_bytes
 
 
@@ -132,6 +134,7 @@ def _detect_source_kind(raw_bytes: bytes, rgb: np.ndarray, indexed_grid: Optiona
 def create_app() -> Flask:
     app = Flask(__name__, static_folder=str(UI_DIR), static_url_path="/static")
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 MB upload ceiling
+    app.register_blueprint(onepx_bp)
     store = WorkspaceStore()
 
     @app.errorhandler(KeyError)
@@ -148,10 +151,12 @@ def create_app() -> Flask:
 
     @app.route("/api/health")
     def health():
+        from dotline.native import native_available
         return jsonify(
             {
                 "status": "ok",
                 "version": __version__,
+                "native_c_engine": native_available(),
                 "presets": LOOM_PRESETS,
                 "palettes": PALETTE_PRESETS,
                 "default_palette": DEFAULT_LOOM_PALETTE,
@@ -416,6 +421,8 @@ def create_app() -> Flask:
             auto_shape_fit=bool(data.get("auto_shape_fit", True)),
             max_gap_px=int(data.get("max_gap_px", 8)),
             shape_fit_strength=float(data.get("shape_fit_strength", 0.65)),
+            mirror_axis=str(data.get("mirror_axis", "none")),
+            fill_closed_motifs=bool(data.get("fill_closed_motifs", False)),
         )
         cloth = loom.calculate_cloth(tw, th)
         return jsonify(
@@ -447,6 +454,8 @@ def create_app() -> Flask:
             auto_shape_fit=bool(data.get("auto_shape_fit", True)),
             max_gap_px=int(data.get("max_gap_px", 8)),
             shape_fit_strength=float(data.get("shape_fit_strength", 0.65)),
+            mirror_axis=str(data.get("mirror_axis", "none")),
+            fill_closed_motifs=bool(data.get("fill_closed_motifs", False)),
         )
         store.put_session(project)
         return jsonify({"project": project.to_api_dict(), "diagnostics": diag})
@@ -541,6 +550,20 @@ def create_app() -> Flask:
         )
         sess.project.grid = cleaned
         return jsonify({"project": sess.project.to_api_dict(), "report": info})
+
+    @app.route("/api/project/<project_id>/optimize/silhouette-cuts", methods=["POST"])
+    def optimize_silhouette_cuts(project_id: str):
+        sess = store.get_session(project_id)
+        data = request.get_json(silent=True) or {}
+        sess.push_undo()
+        fill_idx = max(1, int(data.get("fill_index", 1)))
+        cut_width = max(1, min(3, int(data.get("cut_width", 1))))
+        sess.project.grid = convert_outline_to_silhouette_cuts(
+            sess.project.grid > 0,
+            fill_val=fill_idx,
+            cut_width=cut_width,
+        )
+        return jsonify({"project": sess.project.to_api_dict()})
 
     @app.route("/api/project/<project_id>/optimize/resize", methods=["POST"])
     def optimize_resize(project_id: str):

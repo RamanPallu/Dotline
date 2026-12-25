@@ -35,6 +35,34 @@ It turns real saree photos, hand sketches, or existing CAD grids into loom-ready
 
 ---
 
+## 1-Px Line Studio (Jacquard CAD Line Converter)
+
+**1-Px Line Studio** is a dedicated, self-contained module inside Dotline (`dotline/onepx/` & `dotline/ui/onepx/`) for turning photos, scans, sketches, logos, or `.svg` artwork into **strictly 1-pixel-wide binary line drawings** (`0` = ground, `1` = line) calibrated to exact Jacquard loom dimensions for NedGraphics, EAT DesignScope, Pointcarré, Textronics, and Arahne.
+
+### Textile Terms & Settings Guide
+- **Hooks**: Total number of harness hooks available on the Jacquard machine (e.g., `600`, `1344`, `2400`).
+- **Ends (Warp)**: Horizontal pixel columns in the CAD grid (`1 pixel = 1 warp thread`). **EPI (Ends Per Inch)** is warp density.
+- **Picks (Weft)**: Vertical pixel rows in the CAD grid (`1 pixel = 1 weft pick`). **PPI (Picks Per Inch)** is weft density.
+- **Aspect Correction**: Because looms often weave denser warp than weft (e.g., `192 EPI × 60 PPI`), raw artwork is pre-scaled vertically by `PPI / EPI` *before* thinning so circles and paisleys weave round in the **Woven Preview**.
+- **Saree Sections (`Border`, `Body`, `Pallu`, `Buti`, `Jaal`, `Blouse`)**:
+  - **Border / Kinar**: Running side edge pattern (`Kinar` = guard border separating border and body).
+  - **Body**: Main saree field.
+  - **Buti**: Small scattered standalone motif.
+  - **Jaal**: All-over repeating net/floral ground pattern.
+  - **Pallu**: Decorative end-piece panel (often 2400+ hooks and thousands of picks).
+- **Repeat & Seamless Mode**: Checks whether repeat width divides evenly into section hooks, checks Border–Body pick synchronization, and wraps lines seamlessly across tile edges (`Straight`, `Half-Drop`, `Brick 1/3`, `Brick 1/4`, `Mirror`).
+- **Connectivity & CAD Fill Mode (`4-way` vs `8-way`)**:
+  - `8-Connected`: Allows diagonal pixel steps (thinnest look); blocks `4-way` CAD flood fills.
+  - `4-Connected`: Bridges diagonal corners so lines are 100% leak-proof against `8-way` CAD flood fills.
+- **Cleanup Rules**:
+  - `Min Frag N`: Drops tiny isolated dust speckles shorter than `N` pixels.
+  - `Max Spur M`: Prunes loose side hairs shorter than `M` pixels.
+  - `Gap G`: Closes small breaks between facing endpoints up to `G` pixels so regions seal cleanly.
+  - `Spacing S`: Ensures at least `S` (`1–3`) empty pixels remain between parallel lines so adjacent threads don't merge on the loom.
+  - `Min Area A`: Flags enclosed pockets smaller than `A` pixels that are too tiny to hold a weave structure.
+
+---
+
 ## Quick Start
 
 ### Requirements

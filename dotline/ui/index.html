@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dotline — Jacquard Saree CAD Studio</title>
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/onepx/onepx.css" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -21,7 +22,7 @@
         </div>
         <div>
           <div class="brand-title">Dotline</div>
-          <div class="brand-sub">Jacquard Saree Studio</div>
+          <div class="brand-sub">Native CAD · Saree Studio</div>
         </div>
       </div>
 
@@ -36,11 +37,15 @@
         </button>
         <span class="step-sep">›</span>
         <button class="step-pill" data-step="punchcard" id="stepBtnPunchCard" disabled title="Convert directly into a single-line dotted Jacquard punch card">
-          <span class="step-num">✦</span> Punch Card (1-Line)
+          <span class="step-num">✦</span> Punch Card
         </button>
         <span class="step-sep">›</span>
         <button class="step-pill" data-step="studio" id="stepBtnStudio" disabled>
           <span class="step-num">3</span> Studio & Export
+        </button>
+        <span class="step-sep">·</span>
+        <button class="step-pill" data-step="onepx" id="stepBtnOnePx" title="Native C uncompressed 1/2/3-px Jacquard CAD & Hook Optimizer">
+          <span class="step-num">CAD</span> 1/2/3-Px &amp; Hooks
         </button>
       </nav>
 
@@ -120,10 +125,18 @@
               <button class="seg-btn active" data-tab="drawing">Clean Drawing</button>
               <button class="seg-btn" data-tab="brocade">Loom Preview</button>
             </div>
-            <div class="dim-pill" id="setupDimBadge">Preparing preview...</div>
+            <div class="stage-toolbar-right">
+              <div class="zoom-controls" id="setupZoomControls">
+                <button type="button" id="btnSetupZoomOut" title="Zoom Out (−)">−</button>
+                <span class="zoom-readout" id="setupZoomVal" title="Click for 100% (1:1)">100%</span>
+                <button type="button" id="btnSetupZoomIn" title="Zoom In (+)">+</button>
+                <button type="button" id="btnSetupZoomFit" title="Fit to Screen (0)">Fit</button>
+              </div>
+              <div class="dim-pill" id="setupDimBadge">Preparing preview...</div>
+            </div>
           </div>
-          <div class="stage-canvas-wrap">
-            <img id="setupPreviewImg" alt="Saree preview" />
+          <div class="stage-canvas-wrap panzoom-viewport" id="setupCanvasWrap">
+            <img id="setupPreviewImg" class="panzoom-img" alt="Saree preview" draggable="false" />
           </div>
           <div class="stage-footer-tip" id="setupWeaveTip">
             Tip: At 192 EPI × 60 PPI, each woven cell is taller than wide. Keep "Match Cloth Shape" enabled so motifs never stretch on the loom.
@@ -221,11 +234,11 @@
               <button class="seg-btn" data-ptab="compare">Original vs Punch Card</button>
             </div>
             <div class="punch-toolbar-right">
-              <div class="segmented" id="punchZoomGroup">
-                <button class="seg-btn active" data-pz="fit">Fit</button>
-                <button class="seg-btn" data-pz="1">1×</button>
-                <button class="seg-btn" data-pz="2">2×</button>
-                <button class="seg-btn" data-pz="4">4×</button>
+              <div class="zoom-controls" id="punchZoomControls">
+                <button type="button" id="btnPunchZoomOut" title="Zoom Out (−)">−</button>
+                <span class="zoom-readout" id="punchZoomVal" title="Click for 100% (1×)">100%</span>
+                <button type="button" id="btnPunchZoomIn" title="Zoom In (+)">+</button>
+                <button type="button" id="btnPunchZoomFit" title="Fit to Screen (0)">Fit</button>
               </div>
               <label class="check-pill"><input type="checkbox" id="chkPunchGridLines" /> <span>Grid</span></label>
               <div class="dim-pill" id="punchDimBadge">Preparing punch card…</div>
@@ -234,9 +247,11 @@
           <div class="stage-canvas-wrap punch-canvas-wrap" id="punchCanvasWrap">
             <div class="punch-compare-orig hidden" id="punchOrigWrap">
               <span class="compare-label">Original Sketch</span>
-              <img id="punchOrigImg" alt="Original uploaded sketch" />
+              <div class="panzoom-viewport punch-orig-viewport" id="punchOrigViewport">
+                <img id="punchOrigImg" class="panzoom-img" alt="Original uploaded sketch" draggable="false" />
+              </div>
             </div>
-            <div class="punch-output-scroll" id="punchOutputScroll">
+            <div class="punch-output-scroll panzoom-viewport" id="punchOutputScroll">
               <canvas id="punchCardCanvas"></canvas>
             </div>
           </div>
@@ -270,6 +285,22 @@
                   <span>Spaced stitch dots for tacking &amp; light border outlines.</span>
                 </div>
               </label>
+              <label class="method-card">
+                <input type="radio" name="punchDotMode" value="silhouette_cuts" />
+                <div>
+                  <strong>Motifs + 1-Px Ground Cuts</strong>
+                  <span>Fills closed petals solid &amp; keeps crisp 1-px separation borders (Ref Video).</span>
+                </div>
+              </label>
+            </div>
+            <div class="pop-row" style="margin-top:8px;">
+              <span>Mirror Axis</span>
+              <select id="punchMirrorAxis" class="input-select sm" title="Symmetrize left/right or 4-way single-line petals cleanly">
+                <option value="none" selected>Off</option>
+                <option value="h">Vertical Axis (Left ↔ Right)</option>
+                <option value="v">Horizontal Axis (Top ↕ Bottom)</option>
+                <option value="quad">4-Way Center Symmetry</option>
+              </select>
             </div>
           </div>
 
@@ -360,8 +391,11 @@
               <button class="btn-secondary btn-sm" data-pfmt="wif">WIF Liftplan (.wif)</button>
               <button class="btn-secondary btn-sm" data-pfmt="ep_card">Electronic Card (.ep)</button>
             </div>
+            <button class="btn-ghost btn-sm btn-block" id="btnPunchOpenOnePx">
+              Edit in 1-Px CAD (Bezier Curves, Mirror &amp; Gaps) →
+            </button>
             <button class="btn-ghost btn-sm btn-block" id="btnPunchOpenStudio">
-              Open in Studio Editor (Fine-Tune Dots) →
+              Open in Color Studio (Fill Petals &amp; Paint) →
             </button>
           </div>
         </aside>
@@ -385,6 +419,9 @@
           </button>
           <button class="tool-btn" data-tool="replace" title="Replace Color (Q) — Swap clicked color across region or canvas">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+          </button>
+          <button class="tool-btn" data-tool="bezier" title="Cubic Bezier Curve (U) — Drag Blue Anchors & Green Handles (with Mirror)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18C6 7 18 7 20 18"/><rect x="2.5" y="16.5" width="3" height="3" fill="currentColor"/><rect x="18.5" y="16.5" width="3" height="3" fill="currentColor"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="7" r="2"/></svg>
           </button>
           <button class="tool-btn" data-tool="eyedropper" title="Pick Color (I)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
@@ -448,6 +485,11 @@
 
           <!-- Toast Banner for Snap / Optimizations -->
           <div class="canvas-toast hidden" id="canvasToast"></div>
+          <div class="bezier-action-bar hidden" id="studioBezierBar">
+            <span>Bezier Curve (Blue anchors · Green handles)</span>
+            <button type="button" class="btn-primary btn-sm" id="btnStudioBezierCommit">Apply (Enter)</button>
+            <button type="button" class="btn-secondary btn-sm" id="btnStudioBezierCancel">Cancel (Esc)</button>
+          </div>
 
           <!-- Bottom Floating Status Pill -->
           <div class="canvas-statusbar">
@@ -457,10 +499,10 @@
             <span class="dot">·</span>
             <span id="statusToolHint">Pencil · Draw & pause to snap</span>
             <div class="zoom-controls">
-              <button id="btnZoomOut" title="Zoom Out">−</button>
-              <span id="statusZoom">100%</span>
-              <button id="btnZoomIn" title="Zoom In">+</button>
-              <button id="btnZoomFit" title="Fit to Screen">Fit</button>
+              <button type="button" id="btnZoomOut" title="Zoom Out (−)">−</button>
+              <span class="zoom-readout" id="statusZoom" title="Click for 100% (1:1)">100%</span>
+              <button type="button" id="btnZoomIn" title="Zoom In (+)">+</button>
+              <button type="button" id="btnZoomFit" title="Fit to Screen (0)">Fit</button>
               <label class="grid-toggle" title="Toggle cell grid lines when zoomed in">
                 <input type="checkbox" id="chkShowGrid" checked /> Grid
               </label>
@@ -519,6 +561,9 @@
                 <button class="btn-primary btn-sm" id="btnCleanLines">Polish to 1-px Lines</button>
                 <button class="btn-secondary btn-sm" id="btnDespeckle">Remove Dust Dots</button>
               </div>
+              <button class="btn-secondary btn-sm btn-block" id="btnStudioSilhouetteCuts" style="margin-top:6px;" title="Fills enclosed 1-px petals solidly while keeping 1-px Ground separation cuts">
+                Fill Motifs + Keep 1-Px Cuts
+              </button>
             </div>
 
             <div class="opt-card">
@@ -572,6 +617,509 @@
         </aside>
       </div>
     </main>
+
+    <!-- DEDICATED MODULE: ART-BASED 1-PX CAD STUDIO (ITEMS 1-5) -->
+    <main class="view" id="viewOnePx">
+      <div class="onepx-layout">
+        <!-- In-Place Drawing & Pointer Tools (Item 5 E3 + Item 2 L4) -->
+        <aside class="onepx-dock" id="onepxToolDock">
+          <button type="button" class="tool-btn active" data-otool="pencil" title="1-px Pencil (B) — Click 1 cell or drag path">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-otool="eraser" title="1-px Eraser (E) — Clear cells to ground">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-otool="line" title="Straight Line (L) — Crisp AA-free Bresenham line">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="20" x2="20" y2="4"/><circle cx="4" cy="20" r="1.5"/><circle cx="20" cy="4" r="1.5"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-otool="bezier" title="Cubic Bezier Curve (U) — Drag Blue Anchors & Green Handles with Symmetry">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18C6 7 18 7 20 18"/><rect x="2.5" y="16.5" width="3" height="3" fill="currentColor"/><rect x="18.5" y="16.5" width="3" height="3" fill="currentColor"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="7" r="2"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-otool="fill" title="Flood Fill Region (F) — Fill or clear closed motif petal">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-otool="bridge" title="Join-Gap (J) — Click 2 endpoints to bridge gap">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 12h10" stroke-dasharray="2 2"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-otool="recover" title="Recover Brush (R) — Re-extract faint lines from original art">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-5 0v-15A2.5 2.5 0 0 1 9.5 2Z"/><path d="M15 7l4 4-4 4"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-otool="eyedropper" title="Color Picker (C) — Pick colored ink swatch from artwork">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-otool="select" title="Select Area (X) — Crop section or Zoom to Selection">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" stroke-dasharray="3 2"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-otool="pan" title="Hand / Pan (Space or Middle-drag)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v0M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/></svg>
+          </button>
+          <div class="dock-sep"></div>
+          <button type="button" class="tool-btn" id="btnOnepxMirrorMode" title="Mirror Symmetry Axis (K): Off / H (↔) / V (↕) / 4×">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18"/><path d="m8 7-5 5 5 5V7Z"/><path d="m16 7 5 5-5 5V7Z"/></svg>
+            <span class="tool-badge hidden" id="onepxMirrorBadge">H</span>
+          </button>
+          <button type="button" class="tool-btn" id="btnOnepxSilhouetteCuts" title="Convert closed 1-px outline to Filled Motifs with 1-Px Ground Cuts">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c3 4 6 6 6 10a6 6 0 0 1-12 0c0-4 3-6 6-10Z" fill="currentColor" fill-opacity="0.22"/><path d="M12 3v16" stroke="#ffffff" stroke-width="1.5"/></svg>
+          </button>
+          <button type="button" class="onepx-snap-pill" id="btnOnepxDrawVal" title="Toggle Active Pixel Value: Draw Line (1) vs Carve White Ground Cut (0)">
+            <span id="valOnepxDrawVal">VAL:1</span>
+          </button>
+          <div class="dock-sep"></div>
+          <label class="onepx-snap-pill" title="Snap freehand strokes to strict 1-px & join nearby ends">
+            <input type="checkbox" id="chkOnepxSnap1px" checked />
+            <span>1px</span>
+          </label>
+          <div class="dock-sep"></div>
+          <button type="button" class="tool-btn" id="btnOnepxUndo" title="Undo (Ctrl/Cmd+Z)" disabled>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+          </button>
+          <button type="button" class="tool-btn" id="btnOnepxRedo" title="Redo (Ctrl/Cmd+Shift+Z)" disabled>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"/></svg>
+          </button>
+        </aside>
+
+        <!-- Center Numbered CAD Point-Paper Viewport -->
+        <section class="onepx-stage-col">
+          <div class="onepx-topbar-strip">
+            <div class="onepx-strip-group">
+              <input type="file" id="onepxFileInput" accept=".png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp,.svg,.dotline1px,.dotline,.dlraw" hidden />
+              <input type="text" id="onepxDesignName" class="onepx-name-input" value="Saree_1Px_Design" title="Design name" />
+              <button type="button" class="btn-primary btn-sm" id="btnOnepxImport">Upload Art / Project</button>
+              <div class="onepx-size-lock-bar" title="Size Lock guarantees Output W×H equals uploaded image W×H">
+                <span id="onepxOrigDim">Original: 400×300</span>
+                <span class="dot">·</span>
+                <span id="onepxOutDim">Output: 400×300</span>
+                <button type="button" id="btnOnepxSizeLock" class="onepx-lock-btn locked" title="Size locked to Original W×H (click to unlock)">🔒</button>
+                <div id="onepxSizeEditWrap" class="onepx-size-edit hidden">
+                  <input type="number" id="onepxEnds" value="400" min="8" max="24000" title="New Width (Ends)" />
+                  <span>×</span>
+                  <input type="number" id="onepxPicks" value="300" min="8" max="24000" title="New Height (Picks)" />
+                  <button type="button" class="btn-secondary btn-sm" id="btnOnepxApplySize">Apply</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="onepx-strip-group">
+              <div class="segmented" id="onepxViewGroup">
+                <button type="button" class="seg-btn active" data-oview="pixel">CAD Graph</button>
+                <button type="button" class="seg-btn" data-oview="split">Split Compare</button>
+                <button type="button" class="seg-btn" data-oview="regions">Regions</button>
+                <button type="button" class="seg-btn" data-oview="weave" title="Simulated Warp-over-Weft Silk Yarn Interweaving">Interweave</button>
+              </div>
+              <label class="onepx-ghost-ctrl" title="Overlay original artwork opacity underneath the 1-px line">
+                <span>Ghost <strong id="valOnepxGhost">30%</strong></span>
+                <input type="range" id="onepxGhostOpacity" min="0" max="100" value="30" />
+              </label>
+              <label class="onepx-chk-pill" title="Highlight in BLUE any original strokes missing a 1-px line">
+                <input type="checkbox" id="chkOnepxMissedLines" />
+                <span>Missed Lines</span>
+              </label>
+              <label class="onepx-chk-pill" title="Toggle 21×21 high-zoom Hover Magnifier Loupe (Shortcut: M)">
+                <input type="checkbox" id="chkOnepxLoupe" />
+                <span>Loupe (M)</span>
+              </label>
+              <div class="onepx-goto-box" title="Jump directly to End, Pick">
+                <input type="number" id="onepxGotoEnd" placeholder="End" min="1" />
+                <input type="number" id="onepxGotoPick" placeholder="Pick" min="1" />
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxGoto">Go</button>
+              </div>
+              <button type="button" class="btn-primary btn-sm" id="btnOnepxDownloadMenu" title="Download CAD / Point-Paper / Sections / ZIP (Ctrl/Cmd+S)">Download ▾</button>
+            </div>
+          </div>
+
+          <div class="onepx-job-banner hidden" id="onepxJobBanner">
+            <span id="onepxJobMsg">Processing…</span>
+            <div class="onepx-progress-track"><div class="onepx-progress-fill" id="onepxJobFill"></div></div>
+          </div>
+
+          <div class="onepx-canvas-stage">
+            <div class="ruler-corner" title="End (top) × Pick (left)">E\P</div>
+            <canvas class="ruler-top" id="onepxRulerTop"></canvas>
+            <canvas class="ruler-left" id="onepxRulerLeft"></canvas>
+            <div id="onepxViewport" tabindex="0">
+              <canvas id="onepxCanvas"></canvas>
+              <canvas id="onepxSplitCanvas" class="hidden"></canvas>
+              <canvas id="onepxOverlayCanvas"></canvas>
+              <div id="onepxSplitDivider" class="onepx-split-divider hidden" title="Drag left/right to compare Original vs 1-Px CAD"></div>
+              <canvas id="onepxMiniMap" class="onepx-minimap" width="144" height="144" title="Navigator Mini-Map — Drag viewport box"></canvas>
+              <canvas id="onepxLoupeCanvas" class="onepx-loupe hidden" width="189" height="189"></canvas>
+              <div class="bezier-action-bar hidden" id="onepxBezierBar">
+                <span id="onepxBezierLabel">Bezier Curve (Blue anchors · Green handles)</span>
+                <button type="button" class="btn-primary btn-sm" id="btnOnepxBezierCommit">Apply (Enter)</button>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxBezierCancel">Cancel (Esc)</button>
+              </div>
+            </div>
+
+            <div class="canvas-statusbar onepx-statusbar">
+              <span id="onepxStatusCoords">End: 0  Pick: 0  Val: 0  Hook: #0  Section: —</span>
+              <span class="dot">·</span>
+              <span id="onepxStatusHint">1-px Pencil</span>
+              <span class="onepx-align-pill" id="onepxAlignBadge" title="Pixel-to-ruler coordinate alignment check">Align OK</span>
+              <span class="onepx-status-pill ready" id="onepxStatusBadge">✅ CAD-READY</span>
+              <div class="zoom-controls">
+                <button type="button" id="btnOnepxZoomOut" title="Zoom Out (−)">−</button>
+                <select id="onepxZoomSelect" class="onepx-zoom-select" title="Discrete integer-safe CAD zoom levels">
+                  <option value="0.25">25%</option>
+                  <option value="0.5">50%</option>
+                  <option value="1" selected>100%</option>
+                  <option value="2">200%</option>
+                  <option value="4">400%</option>
+                  <option value="8">800%</option>
+                  <option value="16">1600%</option>
+                  <option value="32">3200%</option>
+                  <option value="64">6400%</option>
+                </select>
+                <span class="zoom-readout" id="onepxZoomVal" title="Click for 100% (1:1)">100%</span>
+                <button type="button" id="btnOnepxZoomIn" title="Zoom In (+)">+</button>
+                <button type="button" id="btnOnepxZoomFit" title="Fit Design to Screen">Fit</button>
+                <button type="button" id="btnOnepxZoom100" title="100% (1:1 pixel scale)">1:1</button>
+                <button type="button" id="btnOnepxZoomFitW" title="Fit Full Width">Fit W</button>
+                <button type="button" id="btnOnepxZoomSel" title="Zoom to Selected Rectangle">Sel</button>
+                <label class="grid-toggle"><input type="checkbox" id="chkOnepxGrid" checked /> Grid</label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Clean 4-Tab Saree CAD Inspector -->
+        <aside class="onepx-inspector">
+          <div class="onepx-tab-bar segmented full" id="onepxTabGroup">
+            <button type="button" class="seg-btn active" data-otab="convert">Convert</button>
+            <button type="button" class="seg-btn" data-otab="grid">Grid</button>
+            <button type="button" class="seg-btn" data-otab="hooks">Hooks</button>
+            <button type="button" class="seg-btn" data-otab="errors">Fix</button>
+          </div>
+
+          <!-- Tab 1: Art-Based + Faint Line Conversion (Item 2 & 1/2/3 px) -->
+          <div class="onepx-pane active" id="onepxTabConvert">
+            <div class="card-section">
+              <div class="onepx-sec-head">
+                <div class="section-label">1 · Art-Based Conversion</div>
+                <span class="onepx-auto-badge" id="onepxAutoModeBadge">Auto: Centreline</span>
+              </div>
+              <div class="segmented full" id="onepxLineModeGroup">
+                <button type="button" class="seg-btn active" data-mode="centerline">Centreline</button>
+                <button type="button" class="seg-btn" data-mode="outline">Outline</button>
+              </div>
+              <div class="onepx-toggle-pair">
+                <div>
+                  <span class="section-sub-label">Connectivity</span>
+                  <div class="segmented full" id="onepxConnGroup">
+                    <button type="button" class="seg-btn active" data-conn="8">8-way</button>
+                    <button type="button" class="seg-btn" data-conn="4">4-way</button>
+                  </div>
+                </div>
+                <div>
+                  <span class="section-sub-label">Pattern Width</span>
+                  <div class="segmented full" id="onepxLineWidthGroup">
+                    <button type="button" class="seg-btn active" data-lw="1">1 px</button>
+                    <button type="button" class="seg-btn" data-lw="2">2 px</button>
+                    <button type="button" class="seg-btn" data-lw="3">3 px</button>
+                  </div>
+                </div>
+              </div>
+              <div class="slider-row" style="margin-top:8px;">
+                <div class="slider-head"><span>Detail (Low ↔ High)</span><strong id="valOnepxDetail">50%</strong></div>
+                <input type="range" id="rngOnepxDetail" min="0" max="100" value="50" />
+              </div>
+            </div>
+
+            <div class="card-section">
+              <div class="onepx-sec-head">
+                <div class="section-label">Graph Print &amp; Punch-Card Prep</div>
+                <span class="onepx-auto-badge" id="onepxCardSpecBadge">Card Auto-Fit</span>
+              </div>
+              <label class="check-row" title="Stitches long >8-px weft floats on wider motif fills using 8-end satin binding">
+                <input type="checkbox" id="chkOnepxBindFloats" />
+                <span>Auto-bind long silk floats (&gt; 8 picks)</span>
+              </label>
+              <div class="opt-actions" style="margin-top:6px;">
+                <button type="button" class="btn-primary btn-sm" id="btnOnepxImprovePunch" title="Smooth piano-cutter sawtooth steps, prune specks/spurs, seal ≤2px gaps, and validate card punching">Improve for Graph &amp; Card</button>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxApplyWeave" title="Map closed 1-px Guide Graph motifs into selected saree/damask Punching Graph (Ctrl+Z undoable)">Guide → Punch</button>
+              </div>
+              <div class="onepx-grid-2" style="margin-top:8px;">
+                <label title="Weave structure for Guide→Punch conversion & 4-Panel Plate export">
+                  <span>Weave / Damask</span>
+                  <select id="onepxWeaveSelect">
+                    <option value="damask_twill_3_1" selected>Damask 3/1–1/3 Twill</option>
+                    <option value="saree_brocade_5">1-Px + 5-End Satin Brocade</option>
+                    <option value="kanjivaram_satin_8">1-Px + 8-End Silk Satin</option>
+                    <option value="twill_2x2_plain">2/2 Twill on 1/1 Plain</option>
+                    <option value="outline_1px">Direct 1-Px Outline</option>
+                  </select>
+                </label>
+                <label title="Section-Scale-Stitch (SSS) scale factor used in 4-Panel Engineering Plate">
+                  <span>SSS Plate Scale</span>
+                  <select id="onepxSssScale">
+                    <option value="1" selected>1× (Direct)</option>
+                    <option value="2">2× (2:1 Harness)</option>
+                    <option value="3">3× (3:1 Harness)</option>
+                    <option value="4">4× (4:1 Harness)</option>
+                  </select>
+                </label>
+              </div>
+              <div id="onepxPunchStatusBox" class="onepx-summary-grid" style="margin-top:8px;"></div>
+            </div>
+
+            <div class="card-section">
+              <div class="section-label">Light / Faint &amp; Colored Lines</div>
+              <div class="slider-row">
+                <div class="slider-head"><span>Light Line Sensitivity</span><strong id="valOnepxLightSens">60%</strong></div>
+                <input type="range" id="rngOnepxLightSens" min="0" max="100" value="60" />
+              </div>
+              <div class="onepx-grid-2">
+                <label title="Minimum length (px) for detached faint strokes"><span>Min Faint Length (px)</span><input type="number" id="onepxMinFaintLen" value="6" min="2" max="100" /></label>
+                <label title="Color match tolerance for eyedropper swatches"><span>Color Tolerance</span><input type="number" id="onepxColorTol" value="38" min="5" max="160" /></label>
+              </div>
+              <label class="check-row" style="margin-top:8px;">
+                <input type="checkbox" id="chkOnepxFaintConnOnly" checked />
+                <span>Keep faint lines only if connected to main lines</span>
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="chkOnepxRidgeFilter" checked />
+                <span>Enhance faint pencil / pastel ridges (Frangi)</span>
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="chkOnepxColorExtract" />
+                <span>Color-based line extraction (use Color Picker C)</span>
+              </label>
+              <div class="onepx-swatch-row">
+                <div id="onepxColorSwatches" class="onepx-swatches"></div>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxClearColors">Clear</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Exact CAD Numbering, EPI:PPI Point-Paper & Saree Bands (Item 4) -->
+          <div class="onepx-pane" id="onepxTabGrid">
+            <div class="card-section">
+              <div class="onepx-sec-head">
+                <div class="section-label">Numbering Presets</div>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxSavePreset">Save Preset</button>
+              </div>
+              <select id="onepxNumPreset" class="onepx-select-full"></select>
+            </div>
+
+            <div class="card-section">
+              <div class="section-label">CAD Directions &amp; Bold Block Intervals</div>
+              <div class="onepx-grid-2">
+                <label><span>End Numbering</span>
+                  <select id="onepxEndOrigin">
+                    <option value="left" selected>Left → Right</option>
+                    <option value="right">Right → Left</option>
+                  </select>
+                </label>
+                <label><span>Pick Numbering</span>
+                  <select id="onepxPickOrigin">
+                    <option value="bottom" selected>Bottom → Top</option>
+                    <option value="top">Top → Bottom</option>
+                  </select>
+                </label>
+              </div>
+              <div class="onepx-grid-2">
+                <label><span>End Group Step</span>
+                  <select id="onepxStepEndsSel">
+                    <option value="8" selected>8 (Block)</option>
+                    <option value="10">10</option>
+                    <option value="12">12</option>
+                    <option value="16">16</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </label>
+                <label><span>Pick Group Step</span>
+                  <select id="onepxStepPicksSel">
+                    <option value="8" selected>8 (Block)</option>
+                    <option value="10">10</option>
+                    <option value="12">12</option>
+                    <option value="16">16</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </label>
+              </div>
+              <div class="onepx-grid-2">
+                <label><span>Custom Ends Step</span><input type="number" id="onepxStepEndsCustom" value="8" min="2" max="256" /></label>
+                <label><span>Custom Picks Step</span><input type="number" id="onepxStepPicksCustom" value="8" min="2" max="256" /></label>
+              </div>
+              <button type="button" class="btn-secondary btn-sm" id="btnOnepxFlipLoom" style="width:100%;margin-top:8px;">Flip Image Vertically for Loom</button>
+            </div>
+
+            <div class="card-section">
+              <div class="section-label">Point-Paper Cell Ratio &amp; Repeat</div>
+              <div class="segmented full" id="onepxCellRatioGroup">
+                <button type="button" class="seg-btn active" data-ratio="square">Square Cells (1:1)</button>
+                <button type="button" class="seg-btn" data-ratio="point_paper">Point-Paper (EPI:PPI)</button>
+              </div>
+              <div class="onepx-grid-2">
+                <label><span>EPI (Ends/in)</span><input type="number" id="onepxEpi" value="192" min="1" max="600" /></label>
+                <label><span>PPI (Picks/in)</span><input type="number" id="onepxPpi" value="60" min="1" max="600" /></label>
+              </div>
+              <div class="onepx-grid-2">
+                <label><span>Repeat Width (Ends)</span><input type="number" id="onepxRepeatEnds" placeholder="Optional" min="1" /></label>
+                <label><span>Repeat Height (Picks)</span><input type="number" id="onepxRepeatPicks" placeholder="Optional" min="1" /></label>
+              </div>
+            </div>
+
+            <div class="card-section">
+              <div class="onepx-sec-head">
+                <div class="section-label">Saree Section &amp; Hook Map</div>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxResetBands">Reset</button>
+              </div>
+              <div class="onepx-grid-2">
+                <label><span>Hook Start #</span><input type="number" id="onepxHookStart" value="1" /></label>
+                <label><span>Selvedge Offset</span><input type="number" id="onepxSelvedgeOffset" value="0" /></label>
+              </div>
+              <label class="check-row" style="margin-top:6px;">
+                <input type="checkbox" id="chkOnepxShowHooks" />
+                <span>Show Hook Numbers on Top Ruler</span>
+              </label>
+              <div id="onepxBandsCheckMsg" class="onepx-band-warn hidden"></div>
+              <div id="onepxBandsList" class="onepx-bands-list"></div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Native Jacquard Hook Optimizer -->
+          <div class="onepx-pane" id="onepxTabHooks">
+            <div class="card-section">
+              <div class="onepx-sec-head">
+                <div class="section-label">Hook &amp; Harness Optimizer</div>
+                <span class="onepx-auto-badge" id="onepxNativeBadge">Native C11</span>
+              </div>
+              <div class="onepx-summary-grid" id="onepxHookStatsGrid"></div>
+              <div class="opt-actions" style="margin-top:8px;">
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxTrimDeadHooks" title="Crop empty blank selvedge columns without altering motifs">Trim Dead Margins</button>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxMirrorHooks" title="Symmetrize design for half-loom Pointed Tie">Fold Mirror Tie</button>
+              </div>
+              <div class="opt-actions" style="margin-top:6px;">
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxRefreshHooks">Analyze Hooks</button>
+                <button type="button" class="btn-primary btn-sm" data-onepx-fmt="harness_tie_csv">Harness Tie CSV</button>
+              </div>
+            </div>
+            <div class="card-section">
+              <div class="section-label">Hook Recommendations</div>
+              <div id="onepxHookRecsList" class="onepx-issues-list"></div>
+            </div>
+          </div>
+
+          <!-- Tab 4: Guided In-Place Error Fixer (Item 5) -->
+          <div class="onepx-pane" id="onepxTabErrors">
+            <div class="card-section">
+              <div class="onepx-sec-head">
+                <div class="section-label">2 · CAD Error Fixer</div>
+                <span class="onepx-status-pill ready" id="onepxCheckBanner">✅ CAD-READY</span>
+              </div>
+              <div class="onepx-summary-grid" id="onepxSummaryGrid"></div>
+              <div class="onepx-fix-toolbar">
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxPrevIssue" title="Previous error (Key: P)">◀ Prev (P)</button>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxNextIssue" title="Next error (Key: N)">Next (N) ▶</button>
+                <span id="onepxUndoCount" class="onepx-undo-badge">0/250 Undo</span>
+              </div>
+              <div id="onepxMissedSummary" class="onepx-missed-banner hidden"></div>
+            </div>
+
+            <div class="card-section hidden" id="onepxFixGuideBox">
+              <div class="section-label">Suggested Fix Preview</div>
+              <div id="onepxFixExplain" class="onepx-fix-explain"></div>
+              <div class="onepx-before-after">
+                <div>
+                  <span>Before</span>
+                  <canvas id="onepxFixBeforeCanvas" width="84" height="84"></canvas>
+                </div>
+                <div>
+                  <span>Suggested After</span>
+                  <canvas id="onepxFixAfterCanvas" width="84" height="84"></canvas>
+                </div>
+              </div>
+              <div id="onepxFixWarnMsg" class="onepx-band-warn hidden"></div>
+              <div class="opt-actions">
+                <button type="button" class="btn-primary btn-sm" id="btnOnepxAcceptFix" title="Accept Suggested Fix (Enter)">Accept (Enter)</button>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxSkipFix" title="Skip Issue (Key: S)">Skip (S)</button>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxFixType">Fix All Type</button>
+              </div>
+            </div>
+
+            <div class="card-section">
+              <div class="onepx-sec-head">
+                <div class="section-label">Grouped Issues</div>
+                <button type="button" class="btn-primary btn-sm" id="btnOnepxAutofixAll">Auto-Fix All</button>
+              </div>
+              <div class="onepx-issues-list" id="onepxIssuesList"></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL: 1-PX COMPLETE DOWNLOAD SUITE (ITEM 1 D1-D8) -->
+  <div class="modal-backdrop hidden" id="modalOnepxDownload">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h3>Download &amp; Extract CAD Files</h3>
+          <span class="modal-sub">Exact W×H preserved · Verified 0/1 binary colors post-save</span>
+        </div>
+        <button type="button" class="modal-close" id="btnCloseOnepxDownload">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="onepx-filename-preview" id="onepxFilenamePreview">Saree_1Px_Design_400ex300p_192x60_1px.bmp</div>
+        <div id="onepxDownloadVerifyMsg" class="onepx-verify-msg hidden"></div>
+
+        <div class="section-sub-label">D1 · Jacquard CAD Binary Files (Exact W×H)</div>
+        <div class="opt-grid-2">
+          <button type="button" class="btn-primary btn-sm" data-onepx-fmt="bmp_1bit">BMP 1-Bit Mono</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="bmp_8bit">BMP 8-Bit Indexed</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="png_1bit">PNG 1-Bit Indexed</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="tiff">TIFF Uncompressed</button>
+        </div>
+
+        <div class="section-sub-label" style="margin-top:12px;">D2 · Numbered Point-Paper Sheet (Tiled A4 / A3)</div>
+        <div class="onepx-grid-2">
+          <label><span>Paper Size</span>
+            <select id="onepxPaperSize">
+              <option value="A4" selected>A4 Sheet</option>
+              <option value="A3">A3 Sheet</option>
+            </select>
+          </label>
+          <label><span>Cells Per Page</span><input type="number" id="onepxCellsPerPage" value="80" min="16" max="512" /></label>
+        </div>
+        <div class="opt-grid-2" style="margin-top:6px;">
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="graph_pdf">Point-Paper PDF</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="graph_png">Point-Paper PNG</button>
+        </div>
+
+        <div class="section-sub-label" style="margin-top:12px;">D2b · Indian Silk Saree Weaver Graph, Punched Cards &amp; 4-Panel CAD Plate</div>
+        <div class="opt-grid-2">
+          <button type="button" class="btn-primary btn-sm" data-onepx-fmt="cad_4panel_pdf">4-Panel CAD Plate PDF (a–d)</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="cad_4panel_png">4-Panel CAD Plate PNG (a–d)</button>
+          <button type="button" class="btn-primary btn-sm" data-onepx-fmt="weaver_graph_pdf">Weaver Block Graph PDF</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="weaver_graph_png">Weaver Block Graph PNG</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="card_plates_pdf">Punched Card Plates PDF</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="card_plates_svg">Punched Card Plates SVG</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="interweave_png">Interweave Sim PNG</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="interweave_pdf">Interweave Sim PDF</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="punch_script_csv">Piano Punch CSV</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="ep_card">Electronic Card (.ep)</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="wif">WIF Liftplan (.wif)</button>
+        </div>
+
+        <div class="section-sub-label" style="margin-top:12px;">D3 · Section-Wise / Selection Crops (No Resize)</div>
+        <div id="onepxSecSelInfo" class="onepx-sec-sel-info">No rectangle selected (use Select tool X, or export all bands below)</div>
+        <div class="opt-grid-2">
+          <button type="button" class="btn-secondary btn-sm" id="btnOnepxExportSelCrop">Export Selected Rect</button>
+          <button type="button" class="btn-secondary btn-sm" id="btnOnepxExportAllSections">Export All Saree Bands (ZIP)</button>
+        </div>
+
+        <div class="section-sub-label" style="margin-top:12px;">D4–D6 · Reports, Uncompressed `.dlraw` &amp; Complete ZIP</div>
+        <div class="opt-grid-2">
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="report_csv">Error Report CSV</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="report_pdf">Error Report PDF</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="dotline1px">Project (.dotline1px)</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="dlraw">Uncompressed (.dlraw)</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="harness_tie_csv">Harness Tie CSV</button>
+          <button type="button" class="btn-primary btn-sm" data-onepx-fmt="all_zip">Download All (ZIP)</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- MODAL: JAAL / DENSE MOTIF FILLER -->
@@ -615,7 +1163,18 @@
           </div>
         </div>
         <div class="jaal-preview-pane">
-          <canvas id="jaalPreviewCanvas"></canvas>
+          <div class="pane-toolbar-mini">
+            <span class="section-sub-label" style="margin:0;">Seamless Layout Preview</span>
+            <div class="zoom-controls" id="jaalZoomControls">
+              <button type="button" id="btnJaalZoomOut" title="Zoom Out (−)">−</button>
+              <span class="zoom-readout" id="jaalZoomVal" title="Click for 100% (1:1)">100%</span>
+              <button type="button" id="btnJaalZoomIn" title="Zoom In (+)">+</button>
+              <button type="button" id="btnJaalZoomFit" title="Fit to Screen (0)">Fit</button>
+            </div>
+          </div>
+          <div class="panzoom-viewport jaal-canvas-viewport" id="jaalPreviewViewport">
+            <canvas id="jaalPreviewCanvas"></canvas>
+          </div>
         </div>
       </div>
       <div class="modal-footer">
@@ -669,7 +1228,7 @@
 
   <!-- MODAL: EXPORT -->
   <div class="modal-backdrop hidden" id="modalExport">
-    <div class="modal modal-wide">
+    <div class="modal modal-export">
       <div class="modal-header">
         <div>
           <h3>Export Loom & Design Files</h3>
@@ -677,16 +1236,34 @@
         </div>
         <button class="modal-close" data-close="modalExport">×</button>
       </div>
-      <div class="modal-body">
-        <div class="export-options-bar">
-          <label class="check-pill"><input type="checkbox" id="chkExportTrueDensity" checked /> <span>True Cloth Shape (EPI/PPI) for JPG & SVG</span></label>
-          <label class="check-pill"><input type="checkbox" id="chkExportWeaveTex" checked /> <span>Realistic Silk Weave Texture for JPG</span></label>
+      <div class="modal-body export-modal-body">
+        <div class="export-preview-col">
+          <div class="pane-toolbar-mini">
+            <span class="section-sub-label" style="margin:0;">Export Preview</span>
+            <div class="zoom-controls" id="exportZoomControls">
+              <button type="button" id="btnExportZoomOut" title="Zoom Out (−)">−</button>
+              <span class="zoom-readout" id="exportZoomVal" title="Click for 100% (1:1)">100%</span>
+              <button type="button" id="btnExportZoomIn" title="Zoom In (+)">+</button>
+              <button type="button" id="btnExportZoomFit" title="Fit to Screen (0)">Fit</button>
+            </div>
+          </div>
+          <div class="panzoom-viewport export-preview-viewport" id="exportPreviewViewport">
+            <img id="exportPreviewImg" class="panzoom-img" alt="Export preview" draggable="false" />
+          </div>
+          <div class="export-preview-meta" id="exportPreviewMeta">Preparing preview…</div>
         </div>
-        <div class="export-grid" id="exportFormatGrid"></div>
+        <div class="export-formats-col">
+          <div class="export-options-bar">
+            <label class="check-pill"><input type="checkbox" id="chkExportTrueDensity" checked /> <span>True Cloth Shape (EPI/PPI) for JPG & SVG</span></label>
+            <label class="check-pill"><input type="checkbox" id="chkExportWeaveTex" checked /> <span>Realistic Silk Weave Texture for JPG</span></label>
+          </div>
+          <div class="export-grid" id="exportFormatGrid"></div>
+        </div>
       </div>
     </div>
   </div>
 
   <script src="/static/app.js"></script>
+  <script src="/static/onepx/onepx.js"></script>
 </body>
 </html>
