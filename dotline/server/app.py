@@ -423,6 +423,10 @@ def create_app() -> Flask:
             shape_fit_strength=float(data.get("shape_fit_strength", 0.65)),
             mirror_axis=str(data.get("mirror_axis", "none")),
             fill_closed_motifs=bool(data.get("fill_closed_motifs", False)),
+            polish_dotted=bool(data.get("polish_dotted", False)),
+            dot_smooth_strength=float(data.get("dot_smooth_strength", 0.45)),
+            strip_l_corners=bool(data.get("strip_l_corners", True)),
+            dot_connectivity=int(data.get("dot_connectivity", 8)),
         )
         cloth = loom.calculate_cloth(tw, th)
         return jsonify(
@@ -456,6 +460,10 @@ def create_app() -> Flask:
             shape_fit_strength=float(data.get("shape_fit_strength", 0.65)),
             mirror_axis=str(data.get("mirror_axis", "none")),
             fill_closed_motifs=bool(data.get("fill_closed_motifs", False)),
+            polish_dotted=bool(data.get("polish_dotted", False)),
+            dot_smooth_strength=float(data.get("dot_smooth_strength", 0.45)),
+            strip_l_corners=bool(data.get("strip_l_corners", True)),
+            dot_connectivity=int(data.get("dot_connectivity", 8)),
         )
         store.put_session(project)
         return jsonify({"project": project.to_api_dict(), "diagnostics": diag})

@@ -338,6 +338,35 @@
             </label>
           </div>
 
+          <div class="card-section" id="punchPolishDottedSection">
+            <div class="section-label">2b · Polish Dotted → Smooth 1-Px</div>
+            <label class="check-row" title="Reconstructs 1-on/1-off or micro-dotted BMPs cleanly, strips 90° L-corners &amp; 2×2 clumps, and smooths curves to strict 1-px without merging parallel lines">
+              <input type="checkbox" id="chkPunchPolishDotted" />
+              <span><strong>Polish Dotted Input → Smooth 1-Px</strong></span>
+            </label>
+            <div id="punchPolishControls" style="margin-top:6px;">
+              <div class="slider-row">
+                <div class="slider-head"><span>Curve Smoothness</span><strong id="valPunchDotSmooth">45%</strong></div>
+                <input type="range" id="rngPunchDotSmooth" min="0" max="100" value="45" />
+              </div>
+              <label class="check-row" title="Release original-dot lock after bridging so 90° staircase corners become strict 1-px diagonals with zero 2×2 blocks">
+                <input type="checkbox" id="chkPunchStripLCorners" checked />
+                <span>Strip L-Corners &amp; 2×2 Clumps (Strict 1-Px)</span>
+              </label>
+              <div class="pop-row" style="margin-top:6px;">
+                <span>Line Rule</span>
+                <div class="segmented" id="punchDotConnGroup">
+                  <button type="button" class="seg-btn active" data-pconn="8" title="Thinnest 8-connected smooth single line">8-way 1-Px</button>
+                  <button type="button" class="seg-btn" data-pconn="4" title="4-connected leak-proof boundary for flood fill">4-way Seal</button>
+                </div>
+              </div>
+              <button type="button" class="btn-primary btn-sm btn-block" id="btnPunchPolishDotted" style="margin-top:8px;" title="Enable Polish Dotted, switch output to Continuous 1-Px, and trace clean smooth lines immediately">
+                Polish Dotted → Smooth 1-Px
+              </button>
+              <div class="opt-note" id="punchPolishReport" style="margin-top:6px;">Enable for dotted BMP/PNG designs to strip L-corners &amp; avoid 2-px clumps.</div>
+            </div>
+          </div>
+
           <div class="card-section">
             <div class="section-label">3 · AI Shape Fit &amp; Gap Heal</div>
             <label class="check-row">
@@ -683,8 +712,10 @@
           <div class="onepx-topbar-strip">
             <div class="onepx-strip-group">
               <input type="file" id="onepxFileInput" accept=".png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp,.svg,.dotline1px,.dotline,.dlraw" hidden />
+              <input type="file" id="onepxDotFileInput" accept=".bmp,.png,.jpg,.jpeg" hidden />
               <input type="text" id="onepxDesignName" class="onepx-name-input" value="Saree_1Px_Design" title="Design name" />
               <button type="button" class="btn-primary btn-sm" id="btnOnepxImport">Upload Art / Project</button>
+              <button type="button" class="btn-secondary btn-sm" id="btnOnepxDot2LineTop" title="Convert a 1-on/1-off dotted .bmp into a continuous 1-px line at exact W×H">Dotted .bmp → 1-Px</button>
               <div class="onepx-size-lock-bar" title="Size Lock guarantees Output W×H equals uploaded image W×H">
                 <span id="onepxOrigDim">Original: 400×300</span>
                 <span class="dot">·</span>
@@ -723,7 +754,7 @@
                 <input type="number" id="onepxGotoPick" placeholder="Pick" min="1" />
                 <button type="button" class="btn-secondary btn-sm" id="btnOnepxGoto">Go</button>
               </div>
-              <button type="button" class="btn-primary btn-sm" id="btnOnepxDownloadMenu" title="Download CAD / Point-Paper / Sections / ZIP (Ctrl/Cmd+S)">Download ▾</button>
+              <button type="button" class="btn-primary btn-sm" id="btnOnepxDownloadMenu" title="Download .bmp / .tiff CAD Files (Ctrl/Cmd+S)">Download ▾</button>
             </div>
           </div>
 
@@ -822,6 +853,38 @@
                 <div class="slider-head"><span>Detail (Low ↔ High)</span><strong id="valOnepxDetail">50%</strong></div>
                 <input type="range" id="rngOnepxDetail" min="0" max="100" value="50" />
               </div>
+            </div>
+
+            <div class="card-section" id="onepxDotAndBoundaryCard">
+              <div class="onepx-sec-head">
+                <div class="section-label">1b · Dotted .bmp &amp; Watertight 1-Px Boundary</div>
+                <span class="onepx-auto-badge" id="onepxBoundaryBadge">4-Way Seal</span>
+              </div>
+              <div class="opt-actions">
+                <button type="button" class="btn-primary btn-sm" id="btnOnepxDot2LineImport" title="Upload 1-on/1-off dotted .bmp/.png/.jpg to reconstruct at exact W×H">Upload Dotted .bmp</button>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxDot2LineReconvert" title="Re-process active uploaded art as 1-on/1-off dotted">Dot Re-Convert</button>
+              </div>
+              <div id="onepxDotReportBox" class="onepx-sec-sel-info" style="margin-top:6px;">Accepts 1-on/1-off dotted .bmp (cardinal, diagonal &amp; knight steps; zero merging)</div>
+
+              <span class="section-sub-label" style="margin-top:8px;">Boundary Topological Mode</span>
+              <div class="segmented full" id="onepxBoundaryModeGroup">
+                <button type="button" class="seg-btn active" data-bmode="strict-4-connected" title="Bridge diagonal corner-to-corner pixels inward so 4-way &amp; 8-way CAD fills cannot leak">Strict 4-Connected Boundary</button>
+                <button type="button" class="seg-btn" data-bmode="preserve-8-connected" title="Keep raw 1-px diagonal tips untouched and pair with 4-way leak-free fill duality">Preserve 8-Connected Tips</button>
+              </div>
+              <div class="onepx-grid-2" style="margin-top:6px;">
+                <label title="Bridge open contour endpoints within this empty gap distance before filling"><span>Auto-Close Gap (px)</span><input type="number" id="onepxMaxCloseGap" value="3" min="0" max="12" /></label>
+                <div style="display:flex;align-items:flex-end;">
+                  <button type="button" class="btn-secondary btn-sm" id="btnOnepxClearWatertightOverlay" style="width:100%;">Hide Fill Tint</button>
+                </div>
+              </div>
+              <div class="opt-actions" style="margin-top:8px;">
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxEnforceStrictBoundary" title="Convert diagonal contacts to strict 1-px 4-connected walls with interior bias">Enforce 1-Px Boundary</button>
+                <button type="button" class="btn-primary btn-sm" id="btnOnepxAutoCloseFill" title="Close <=N px endpoint gaps, enforce boundary mode, run exterior flood &amp; inspect cavities">Auto-Close &amp; Fill Test</button>
+              </div>
+              <div class="opt-actions" style="margin-top:6px;">
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxValidateWatertight" style="width:100%;" title="Check outer-border leaks and 2×2 solid blocks without altering canvas">Validate Watertight</button>
+              </div>
+              <div id="onepxWatertightStatus" class="onepx-verify-msg hidden" style="margin-top:8px;"></div>
             </div>
 
             <div class="card-section">
@@ -975,6 +1038,29 @@
               <div id="onepxBandsCheckMsg" class="onepx-band-warn hidden"></div>
               <div id="onepxBandsList" class="onepx-bands-list"></div>
             </div>
+
+            <div class="card-section">
+              <div class="section-label">Number-Series Patterns (Any Design)</div>
+              <select id="onepxSeriesMode" class="onepx-select-full" title="Apply mathematical Jacquard number-series patterns to the active input design or generate a medallion">
+                <option value="pointed_mirror">1 · Pointed Draft Mirror (1..N..1)</option>
+                <option value="satin_fill" selected>2 · Modular Satin/Twill Series Fill</option>
+                <option value="max_float">3 · Enforce Max Float Stitch Tie-Downs</option>
+                <option value="crown_overlay">4 · Cascading Crown Band Overlay</option>
+                <option value="paisley_overlay">5 · Mirrored Paisley Core Overlay</option>
+                <option value="petal_fan_overlay">6 · Radial Petal Fan Perimeter Overlay</option>
+                <option value="compose_medallion">7 · Compose Full Number-Series Medallion</option>
+              </select>
+              <div class="onepx-grid-3" style="margin-top:6px;">
+                <label title="Satin/twill repeat modulus (N)"><span>Satin End</span><input type="number" id="onepxSeriesSatinEnd" value="5" min="2" max="16" /></label>
+                <label title="Modular move step"><span>Move Step</span><input type="number" id="onepxSeriesMoveNum" value="2" min="1" max="15" /></label>
+                <label title="Maximum allowed contiguous float"><span>Max Float</span><input type="number" id="onepxSeriesMaxFloat" value="7" min="2" max="32" /></label>
+              </div>
+              <div class="opt-actions" style="margin-top:8px;">
+                <button type="button" class="btn-primary btn-sm" id="btnOnepxApplySeries">Apply Series to Design</button>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxGenMedallion">New Medallion (W×H)</button>
+              </div>
+              <div id="onepxSeriesRleBox" class="onepx-sec-sel-info" style="margin-top:6px;">RLE preview ready — apply any number series or export RLE script</div>
+            </div>
           </div>
 
           <!-- Tab 3: Native Jacquard Hook Optimizer -->
@@ -990,8 +1076,7 @@
                 <button type="button" class="btn-secondary btn-sm" id="btnOnepxMirrorHooks" title="Symmetrize design for half-loom Pointed Tie">Fold Mirror Tie</button>
               </div>
               <div class="opt-actions" style="margin-top:6px;">
-                <button type="button" class="btn-secondary btn-sm" id="btnOnepxRefreshHooks">Analyze Hooks</button>
-                <button type="button" class="btn-primary btn-sm" data-onepx-fmt="harness_tie_csv">Harness Tie CSV</button>
+                <button type="button" class="btn-secondary btn-sm" id="btnOnepxRefreshHooks" style="width:100%;">Analyze Hooks</button>
               </div>
             </div>
             <div class="card-section">
@@ -1050,13 +1135,13 @@
     </main>
   </div>
 
-  <!-- MODAL: 1-PX COMPLETE DOWNLOAD SUITE (ITEM 1 D1-D8) -->
+  <!-- MODAL: 1-PX CAD DOWNLOAD (.BMP / .TIFF ONLY) -->
   <div class="modal-backdrop hidden" id="modalOnepxDownload">
     <div class="modal">
       <div class="modal-header">
         <div>
-          <h3>Download &amp; Extract CAD Files</h3>
-          <span class="modal-sub">Exact W×H preserved · Verified 0/1 binary colors post-save</span>
+          <h3>Download CAD Files</h3>
+          <span class="modal-sub">Exact W×H preserved · .bmp / .tiff binary export</span>
         </div>
         <button type="button" class="modal-close" id="btnCloseOnepxDownload">×</button>
       </div>
@@ -1064,59 +1149,10 @@
         <div class="onepx-filename-preview" id="onepxFilenamePreview">Saree_1Px_Design_400ex300p_192x60_1px.bmp</div>
         <div id="onepxDownloadVerifyMsg" class="onepx-verify-msg hidden"></div>
 
-        <div class="section-sub-label">D1 · Jacquard CAD Binary Files (Exact W×H)</div>
+        <div class="section-sub-label">CAD 1/2/3-Px &amp; Hooks Export Options (Exact W×H)</div>
         <div class="opt-grid-2">
-          <button type="button" class="btn-primary btn-sm" data-onepx-fmt="bmp_1bit">BMP 1-Bit Mono</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="bmp_8bit">BMP 8-Bit Indexed</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="png_1bit">PNG 1-Bit Indexed</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="tiff">TIFF Uncompressed</button>
-        </div>
-
-        <div class="section-sub-label" style="margin-top:12px;">D2 · Numbered Point-Paper Sheet (Tiled A4 / A3)</div>
-        <div class="onepx-grid-2">
-          <label><span>Paper Size</span>
-            <select id="onepxPaperSize">
-              <option value="A4" selected>A4 Sheet</option>
-              <option value="A3">A3 Sheet</option>
-            </select>
-          </label>
-          <label><span>Cells Per Page</span><input type="number" id="onepxCellsPerPage" value="80" min="16" max="512" /></label>
-        </div>
-        <div class="opt-grid-2" style="margin-top:6px;">
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="graph_pdf">Point-Paper PDF</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="graph_png">Point-Paper PNG</button>
-        </div>
-
-        <div class="section-sub-label" style="margin-top:12px;">D2b · Indian Silk Saree Weaver Graph, Punched Cards &amp; 4-Panel CAD Plate</div>
-        <div class="opt-grid-2">
-          <button type="button" class="btn-primary btn-sm" data-onepx-fmt="cad_4panel_pdf">4-Panel CAD Plate PDF (a–d)</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="cad_4panel_png">4-Panel CAD Plate PNG (a–d)</button>
-          <button type="button" class="btn-primary btn-sm" data-onepx-fmt="weaver_graph_pdf">Weaver Block Graph PDF</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="weaver_graph_png">Weaver Block Graph PNG</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="card_plates_pdf">Punched Card Plates PDF</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="card_plates_svg">Punched Card Plates SVG</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="interweave_png">Interweave Sim PNG</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="interweave_pdf">Interweave Sim PDF</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="punch_script_csv">Piano Punch CSV</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="ep_card">Electronic Card (.ep)</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="wif">WIF Liftplan (.wif)</button>
-        </div>
-
-        <div class="section-sub-label" style="margin-top:12px;">D3 · Section-Wise / Selection Crops (No Resize)</div>
-        <div id="onepxSecSelInfo" class="onepx-sec-sel-info">No rectangle selected (use Select tool X, or export all bands below)</div>
-        <div class="opt-grid-2">
-          <button type="button" class="btn-secondary btn-sm" id="btnOnepxExportSelCrop">Export Selected Rect</button>
-          <button type="button" class="btn-secondary btn-sm" id="btnOnepxExportAllSections">Export All Saree Bands (ZIP)</button>
-        </div>
-
-        <div class="section-sub-label" style="margin-top:12px;">D4–D6 · Reports, Uncompressed `.dlraw` &amp; Complete ZIP</div>
-        <div class="opt-grid-2">
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="report_csv">Error Report CSV</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="report_pdf">Error Report PDF</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="dotline1px">Project (.dotline1px)</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="dlraw">Uncompressed (.dlraw)</button>
-          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="harness_tie_csv">Harness Tie CSV</button>
-          <button type="button" class="btn-primary btn-sm" data-onepx-fmt="all_zip">Download All (ZIP)</button>
+          <button type="button" class="btn-primary btn-sm" data-onepx-fmt="bmp_1bit">Download .bmp</button>
+          <button type="button" class="btn-secondary btn-sm" data-onepx-fmt="tiff">Download .tiff</button>
         </div>
       </div>
     </div>
@@ -1264,6 +1300,12 @@
   </div>
 
   <script src="/static/app.js"></script>
+  <script type="module">
+    import * as engine from "/static/onepx/jacquardPatternEngine.js";
+    import * as boundaryEngine from "/static/onepx/strictBoundaryEngine.js";
+    window.JacquardPatternEngine = engine;
+    window.StrictBoundaryEngine = boundaryEngine;
+  </script>
   <script src="/static/onepx/onepx.js"></script>
 </body>
 </html>

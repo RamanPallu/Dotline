@@ -896,3 +896,32 @@ def export_piano_punch_script_csv(grid: np.ndarray, calibration: OnePxCalibratio
             ",".join(hooks) + suffix,
         ])
     return sbuf.getvalue().encode("utf-8")
+
+
+def export_weaver_rle_txt(grid: np.ndarray, calibration: OnePxCalibration) -> bytes:
+    """Export per-pick Run-Length Encoding weaver callout text (e.g. 'Pick 12: 40 down, 15 up...')."""
+    bin_g = np.where(np.asarray(grid) > 0, np.uint8(1), np.uint8(0))
+    h, w = bin_g.shape
+    lines: List[str] = []
+    indices = list(range(h - 1, -1, -1)) if calibration.pick_origin == "bottom" else list(range(h))
+
+    for pick_no, y_row in enumerate(indices, start=1):
+        row = bin_g[y_row]
+        if w == 0:
+            lines.append(f"Pick {pick_no}: ")
+            continue
+        parts: List[str] = []
+        cur = int(row[0])
+        count = 1
+        for x in range(1, w):
+            v = int(row[x])
+            if v == cur:
+                count += 1
+            else:
+                parts.append(f"{count} {'up' if cur == 1 else 'down'}")
+                cur = v
+                count = 1
+        parts.append(f"{count} {'up' if cur == 1 else 'down'}")
+        lines.append(f"Pick {pick_no}: " + ", ".join(parts))
+
+    return "\n".join(lines).encode("utf-8")

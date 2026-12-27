@@ -30,6 +30,7 @@ from dotline.onepx.models import (
 )
 from dotline.onepx.punch_prep import (
     export_piano_punch_script_csv,
+    export_weaver_rle_txt,
     render_four_panel_cad_sheet,
     render_interweaving_simulation,
     render_punched_card_plates,
@@ -304,6 +305,10 @@ def export_onepx_file(
     if format_id == "punch_script_csv":
         raw_ps = export_piano_punch_script_csv(grid, project.calibration)
         return raw_ps, f"{_safe_slug(project.name)}_{w}ex{h}p_piano_punch_script.csv", "text/csv"
+
+    if format_id == "rle_txt":
+        raw_rle = export_weaver_rle_txt(grid, project.calibration)
+        return raw_rle, f"{_safe_slug(project.name)}_{w}ex{h}p_weaver_rle.txt", "text/plain"
 
     if format_id in ("cad_4panel_pdf", "cad_4panel_png"):
         ext = "pdf" if format_id == "cad_4panel_pdf" else "png"
@@ -740,6 +745,7 @@ def export_all_bundle_zip(
     raw_weaver_pdf = render_weaver_punch_graph_sheet(grid, project.calibration, title=project.name, fmt="pdf")
     raw_cards_pdf = render_punched_card_plates(grid, project.calibration, fmt="pdf", title=project.name)
     raw_punch_csv = export_piano_punch_script_csv(grid, project.calibration)
+    raw_rle_txt = export_weaver_rle_txt(grid, project.calibration)
     raw_4panel_pdf = render_four_panel_cad_sheet(
         grid,
         project.calibration,
@@ -765,6 +771,7 @@ def export_all_bundle_zip(
         zf.writestr(f"{stem}_{w}ex{h}p_punched_cards.pdf", raw_cards_pdf)
         zf.writestr(f"{stem}_{w}ex{h}p_cad_4panel.pdf", raw_4panel_pdf)
         zf.writestr(f"{stem}_{w}ex{h}p_piano_punch_script.csv", raw_punch_csv)
+        zf.writestr(f"{stem}_{w}ex{h}p_weaver_rle.txt", raw_rle_txt)
         zf.writestr(f"{stem}_{w}ex{h}p_error_report.csv", raw_csv)
         zf.writestr(f"{stem}_{w}ex{h}p_error_report.pdf", raw_rep_pdf)
         zf.writestr(f"{stem}.dotline1px", raw_proj)

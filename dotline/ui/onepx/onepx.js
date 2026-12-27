@@ -56,6 +56,14 @@
       extractColors: [],
       colorTolerance: 38,
 
+      // Dotted -> 1-Px & Strict Watertight Boundary Engine
+      boundaryMode: "strict-4-connected",
+      maxCloseGap: 3,
+      watertightFillGrid: null,
+      watertightReport: null,
+      showWatertightOverlay: false,
+      dot2lineReport: null,
+
       // CAD Numbering Pattern & Saree Bands (Item 4)
       endOrigin: "left",
       pickOrigin: "bottom",
@@ -559,6 +567,10 @@
 
     state.regionsImg = null;
     state.regionsLoaded = false;
+    state.watertightFillGrid = null;
+    state.watertightReport = null;
+    state.showWatertightOverlay = false;
+    if (data.dot2line_report !== undefined) state.dot2lineReport = data.dot2line_report;
     state.validation = data.validation || state.validation;
     if (data.hooks_summary) state.hooksSummary = data.hooks_summary;
     if (data.punch_summary) state.punchSummary = data.punch_summary;
@@ -616,6 +628,39 @@
       .join("");
   }
 
+  function renderDot2LineReport() {
+    const box = $("onepxDotReportBox");
+    if (!box) return;
+    const rep = state.dot2lineReport;
+    if (!rep) {
+      box.textContent = "Accepts 1-on/1-off dotted .bmp (cardinal, diagonal & knight steps; zero merging)";
+      return;
+    }
+    if (rep.warning) {
+      box.textContent = `⚠ ${rep.warning}`;
+      return;
+    }
+    box.textContent =
+      `Dots ${rep.original_dots_preserved_pct}% (${rep.original_dots}) · +${rep.added_pixels}px · ` +
+      `2×2:${rep.blocks_2x2} · Merges:${rep.strokes_merged} · Unbridged:${rep.unbridged_gaps_count}`;
+  }
+
+  function renderWatertightStatus() {
+    const el = $("onepxWatertightStatus");
+    if (!el) return;
+    const r = state.watertightReport;
+    if (!r) {
+      setHidden(el, true);
+      return;
+    }
+    setHidden(el, false);
+    el.classList.toggle("bad", !r.watertight);
+    const badge = r.watertight ? "✅ WATERTIGHT" : "❌ LEAK / 2×2 DETECTED";
+    el.textContent =
+      `${badge} · Outline ${r.outlineCount}px · Sealed Interior ${r.interiorCount}px · ` +
+      `Exterior ${r.exteriorCount}px · Border Leaks ${r.leakedBorderCoords.length} · 2×2 Clumps ${r.blocks2x2.length}`;
+  }
+
   function syncControlsFromState() {
     const nameInput = $("onepxDesignName");
     if (nameInput && doc && doc.activeElement !== nameInput) nameInput.value = state.name;
@@ -645,6 +690,13 @@
     setSegmentedActive("onepxLineWidthGroup", "lw", state.lineWidth);
     setSegmentedActive("onepxViewGroup", "oview", state.viewMode);
     setSegmentedActive("onepxCellRatioGroup", "ratio", state.cellRatioMode);
+    setSegmentedActive("onepxBoundaryModeGroup", "bmode", state.boundaryMode);
+    const bBadge = $("onepxBoundaryBadge");
+    if (bBadge) bBadge.textContent = state.boundaryMode === "preserve-8-connected" ? "8-Tip Dual" : "4-Way Seal";
+    const gapEl = $("onepxMaxCloseGap");
+    if (gapEl && doc && doc.activeElement !== gapEl) gapEl.value = String(state.maxCloseGap);
+    renderDot2LineReport();
+    renderWatertightStatus();
 
     const setVal = (id, val) => { const el = $(id); if (el) el.value = String(val); };
     const setText = (id, txt) => { const el = $(id); if (el) el.textContent = String(txt); };
@@ -1342,6 +1394,29 @@
       }
     }
 
+    // Watertight Flood-Fill cavity & exterior diagnostic tint (StrictBoundaryEngine)
+    if (state.showWatertightOverlay && state.watertightFillGrid && state.watertightFillGrid.length === state.ends * state.picks) {
+      const wf = state.watertightFillGrid;
+      const stride = tf.cellDevW >= 1.5 ? 1 : Math.max(1, Math.floor(1.5 / Math.max(0.05, tf.cellDevW)));
+      for (let y = y0; y <= y1; y += stride) {
+        const py0 = tf.devY(y);
+        const ch = Math.max(1, tf.devY(Math.min(state.picks, y + stride)) - py0);
+        const rowOff = y * w;
+        for (let x = x0; x <= x1; x += stride) {
+          const v = wf[rowOff + x];
+          if (v === 2) {
+            ctx.fillStyle = "rgba(14, 165, 233, 0.14)";
+            const px0 = tf.devX(x), cw = Math.max(1, tf.devX(Math.min(state.ends, x + stride)) - px0);
+            ctx.fillRect(px0, py0, cw, ch);
+          } else if (v === 0) {
+            ctx.fillStyle = state.watertightReport?.watertight ? "rgba(245, 158, 11, 0.25)" : "rgba(220, 38, 38, 0.18)";
+            const px0 = tf.devX(x), cw = Math.max(1, tf.devX(Math.min(state.ends, x + stride)) - px0);
+            ctx.fillRect(px0, py0, cw, ch);
+          }
+        }
+      }
+    }
+
     // Split Compare original left half (Item 3.Z7)
     const splitC = $("onepxSplitCanvas");
     if (state.viewMode === "split" && splitC && splitC.getContext && state.ghostImg && state.ghostLoaded) {
@@ -1590,6 +1665,31 @@
       ctx.restore();
     }
 
+    // Watertight blocks2x2 & border leak highlights
+    if (state.showWatertightOverlay && state.watertightReport) {
+      const { blocks2x2 = [], leakedBorderCoords = [] } = state.watertightReport;
+      if (blocks2x2.length > 0 || leakedBorderCoords.length > 0) {
+        ctx.save();
+        ctx.strokeStyle = "#dc2626";
+        ctx.fillStyle = "rgba(220, 38, 38, 0.35)";
+        ctx.lineWidth = Math.max(2, 2 * dpr);
+        for (let i = 0; i < Math.min(200, blocks2x2.length); i++) {
+          const b = blocks2x2[i];
+          const bx = tf.devX(b.x), by = tf.devY(b.y);
+          const bw = Math.max(4, tf.devX(b.x + 2) - bx), bh = Math.max(4, tf.devY(b.y + 2) - by);
+          ctx.fillRect(bx, by, bw, bh);
+          ctx.strokeRect(bx, by, bw, bh);
+        }
+        for (let i = 0; i < Math.min(200, leakedBorderCoords.length); i++) {
+          const l = leakedBorderCoords[i];
+          const lx = tf.devX(l.x), ly = tf.devY(l.y);
+          const lw = Math.max(3, tf.cellDevW), lh = Math.max(3, tf.cellDevH);
+          ctx.fillRect(lx, ly, lw, lh);
+        }
+        ctx.restore();
+      }
+    }
+
     // Brush / Cell cursor indicator (E3)
     if (state.hoverCell) {
       const hx = tf.devX(state.hoverCell.x), hy = tf.devY(state.hoverCell.y);
@@ -1800,6 +1900,147 @@
     } catch (_) {}
   }
 
+  async function getStrictBoundaryEngine() {
+    return root.StrictBoundaryEngine || (await import("/static/onepx/strictBoundaryEngine.js"));
+  }
+
+  async function importDottedFile(file) {
+    if (!file) return;
+    showProgress(`Reconstructing dotted 1-px lines from ${file.name}…`, 35);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("calibration", JSON.stringify(buildCalibrationPayload({ size_locked: true })));
+      form.append("pipeline", JSON.stringify(buildPipelinePayload({ line_mode: "centerline", line_width: 1 })));
+      const res = await fetch("/api/onepx/dot2line", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) {
+        state.dot2lineReport = { warning: data.warning || data.error || "Not a valid 1-on/1-off dotted file." };
+        syncControlsFromState();
+        throw new Error(data.warning || data.error || "Dotted conversion failed");
+      }
+      state.focusMarker = null;
+      state.activeIssueIdx = -1;
+      state.dot2lineReport = data.dot2line_report || null;
+      applyProjectResponse(data, true);
+    } catch (err) {
+      alert(`Dotted -> 1-Px warning: ${err.message}`);
+    } finally {
+      hideProgress();
+    }
+  }
+
+  async function reconvertProjectAsDotted() {
+    await ensureProject();
+    if (!state.projectId || !state.hasOriginal) {
+      alert("Upload a 1-on/1-off dotted .bmp/.png/.jpg image first.");
+      return;
+    }
+    showProgress("Re-converting original image as 1-on/1-off dotted…", 45);
+    try {
+      const res = await fetch(`/api/onepx/project/${state.projectId}/dot2line`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        state.dot2lineReport = { warning: data.warning || data.error || "Input is not 1-on/1-off dotted." };
+        syncControlsFromState();
+        throw new Error(data.warning || data.error || "Dotted conversion rejected");
+      }
+      state.focusMarker = null;
+      state.dot2lineReport = data.dot2line_report || null;
+      applyProjectResponse(data, false);
+    } catch (err) {
+      alert(`Dot Re-Convert warning: ${err.message}`);
+    } finally {
+      hideProgress();
+    }
+  }
+
+  async function enforceStrictBoundaryAction() {
+    await ensureProject();
+    const sbe = await getStrictBoundaryEngine();
+    let updated = state.grid;
+    if (state.boundaryMode === "strict-4-connected") {
+      updated = sbe.toStrict1PxFourConnected(state.grid, state.ends, state.picks);
+      state.connectivity = 4;
+    } else {
+      updated = new Uint8Array(state.grid);
+    }
+    const sealedPreview = sbe.closeAndFillMotif(updated, state.ends, state.picks, state.boundaryMode, 0);
+    const val = sbe.validateWatertight(sealedPreview, state.ends, state.picks);
+
+    state.grid = updated;
+    const data = await apiJson(`/api/onepx/project/${state.projectId}/edit`, "POST", {
+      grid_b64: encodeBase64Bytes(updated),
+      calibration: buildCalibrationPayload(),
+      pipeline: buildPipelinePayload({ connectivity: state.boundaryMode === "strict-4-connected" ? 4 : 8 }),
+      push_undo: true,
+      validate: true,
+    });
+    applyProjectResponse(data, false);
+    state.watertightFillGrid = sealedPreview;
+    state.watertightReport = val;
+    state.showWatertightOverlay = true;
+    syncControlsFromState();
+    render();
+  }
+
+  async function autoCloseAndFillTestAction() {
+    await ensureProject();
+    const sbe = await getStrictBoundaryEngine();
+    const sealedRes = sbe.analyzeAndSealMotif(
+      state.grid,
+      state.ends,
+      state.picks,
+      state.boundaryMode,
+      state.maxCloseGap
+    );
+    state.grid = sealedRes.outlineBinary;
+    if (state.boundaryMode === "strict-4-connected") state.connectivity = 4;
+
+    const data = await apiJson(`/api/onepx/project/${state.projectId}/edit`, "POST", {
+      grid_b64: encodeBase64Bytes(sealedRes.outlineBinary),
+      calibration: buildCalibrationPayload(),
+      pipeline: buildPipelinePayload({ connectivity: state.boundaryMode === "strict-4-connected" ? 4 : 8 }),
+      push_undo: true,
+      validate: true,
+    });
+    applyProjectResponse(data, false);
+    state.watertightFillGrid = sealedRes.grid;
+    state.watertightReport = sealedRes.validation;
+    state.showWatertightOverlay = true;
+    if (!sealedRes.validation.watertight) {
+      const target = sealedRes.validation.blocks2x2[0] || sealedRes.validation.leakedBorderCoords[0];
+      if (target) state.focusMarker = { x: target.x, y: target.y };
+    } else {
+      state.focusMarker = null;
+    }
+    syncControlsFromState();
+    render();
+  }
+
+  async function validateWatertightAction() {
+    await ensureProject();
+    const sbe = await getStrictBoundaryEngine();
+    const sealedRes = sbe.analyzeAndSealMotif(
+      state.grid,
+      state.ends,
+      state.picks,
+      state.boundaryMode,
+      0
+    );
+    state.watertightFillGrid = sealedRes.grid;
+    state.watertightReport = sealedRes.validation;
+    state.showWatertightOverlay = true;
+    if (!sealedRes.validation.watertight) {
+      const firstIssue = sealedRes.validation.blocks2x2[0] || sealedRes.validation.leakedBorderCoords[0];
+      if (firstIssue) {
+        zoomToCoord(firstIssue.x, firstIssue.y, "Watertight Check", Math.max(8, state.zoom));
+      }
+    }
+    syncControlsFromState();
+    render();
+  }
+
   async function importFile(file) {
     if (!file) return;
     showProgress(`Converting ${file.name}…`, 25);
@@ -1968,7 +2209,15 @@
     applyProjectResponse(await apiJson(`/api/onepx/project/${state.projectId}/redo`, "POST", {}), false);
   }
 
-  function triggerBlobDownload(bytes, filename, mime) {
+  function triggerBlobDownload(bytes, filename, mime, dataB64) {
+    if (root.webkit?.messageHandlers?.dotline?.postMessage) {
+      root.webkit.messageHandlers.dotline.postMessage({
+        action: "saveToDownloads",
+        filename: filename || "dotline_export.bmp",
+        data_b64: dataB64 || encodeBase64Bytes(bytes),
+      });
+      return "native_downloads";
+    }
     const blob = new Blob([bytes], { type: mime || "application/octet-stream" });
     const url = URL.createObjectURL(blob);
     const a = doc.createElement("a");
@@ -1978,6 +2227,15 @@
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+    return "browser_downloads";
+  }
+
+  function onNativeSaved(savedFilename) {
+    const vBox = $("onepxDownloadVerifyMsg");
+    if (!vBox || !savedFilename) return;
+    vBox.textContent = `✅ Saved directly to ~/Downloads/${savedFilename}`;
+    vBox.classList.remove("bad");
+    setHidden(vBox, false);
   }
 
   async function exportFormat(formatId) {
@@ -2002,12 +2260,13 @@
         verify: true,
         as_json: true,
       });
-      triggerBlobDownload(decodeBase64Bytes(data.data_b64), data.filename, data.mime_type);
+      const target = triggerBlobDownload(decodeBase64Bytes(data.data_b64), data.filename, data.mime_type, data.data_b64);
       if (vBox) {
         const ver = data.verification;
+        const destLabel = target === "native_downloads" ? `~/Downloads/${data.filename}` : data.filename;
         vBox.textContent = ver
-          ? `✅ Verified post-save (${data.filename}): ${ver.width}×${ver.height}, ${ver.color_count} colors.`
-          : `✅ Downloaded ${data.filename}`;
+          ? `✅ Saved to Downloads (${destLabel}): ${ver.width}×${ver.height}, ${ver.color_count} colors.`
+          : `✅ Saved to Downloads: ${destLabel}`;
         vBox.classList.remove("bad");
         setHidden(vBox, false);
       }
@@ -2034,9 +2293,11 @@
         };
       })();
       const data = await apiJson(`/api/onepx/project/${state.projectId}/export-section`, "POST", body);
-      triggerBlobDownload(decodeBase64Bytes(data.data_b64), data.filename, data.mime_type);
+      const target = triggerBlobDownload(decodeBase64Bytes(data.data_b64), data.filename, data.mime_type, data.data_b64);
       if (vBox) {
-        vBox.textContent = `✅ Crop Export Verified: ${data.filename}`;
+        vBox.textContent = target === "native_downloads"
+          ? `✅ Saved crop to ~/Downloads/${data.filename}`
+          : `✅ Crop Export Verified: ${data.filename}`;
         vBox.classList.remove("bad");
         setHidden(vBox, false);
       }
@@ -2379,6 +2640,33 @@
       if (f) importFile(f);
       e.target.value = "";
     });
+    $("btnOnepxDot2LineTop")?.addEventListener("click", () => $("onepxDotFileInput")?.click());
+    $("btnOnepxDot2LineImport")?.addEventListener("click", () => $("onepxDotFileInput")?.click());
+    $("onepxDotFileInput")?.addEventListener("change", (e) => {
+      const f = e.target.files?.[0];
+      if (f) importDottedFile(f);
+      e.target.value = "";
+    });
+    $("btnOnepxDot2LineReconvert")?.addEventListener("click", reconvertProjectAsDotted);
+    $("onepxBoundaryModeGroup")?.querySelectorAll("[data-bmode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.boundaryMode = btn.dataset.bmode === "preserve-8-connected" ? "preserve-8-connected" : "strict-4-connected";
+        syncControlsFromState();
+        render();
+      });
+    });
+    $("onepxMaxCloseGap")?.addEventListener("change", (e) => {
+      state.maxCloseGap = Math.max(0, Math.min(12, Number(e.target.value) || 0));
+      syncControlsFromState();
+    });
+    $("btnOnepxEnforceStrictBoundary")?.addEventListener("click", enforceStrictBoundaryAction);
+    $("btnOnepxAutoCloseFill")?.addEventListener("click", autoCloseAndFillTestAction);
+    $("btnOnepxValidateWatertight")?.addEventListener("click", validateWatertightAction);
+    $("btnOnepxClearWatertightOverlay")?.addEventListener("click", () => {
+      state.showWatertightOverlay = false;
+      syncControlsFromState();
+      render();
+    });
     $("onepxDesignName")?.addEventListener("input", (e) => {
       state.name = e.target.value.trim() || "Saree_1Px_Design";
       updateFilenamePreview();
@@ -2534,6 +2822,41 @@
       pushCalibrationUpdate();
     });
 
+    async function applyNumberSeriesPattern(modeOverride) {
+      await ensureProject();
+      const eng = root.JacquardPatternEngine || (await import("/static/onepx/jacquardPatternEngine.js"));
+      const mode = modeOverride || $("onepxSeriesMode")?.value || "satin_fill";
+      const satinEnd = Math.max(2, Number($("onepxSeriesSatinEnd")?.value || 5));
+      const moveNumber = Math.max(1, Number($("onepxSeriesMoveNum")?.value || 2));
+      const maxFloat = Math.max(2, Number($("onepxSeriesMaxFloat")?.value || 7));
+      let workingGrid = state.grid;
+      if (mode === "satin_fill") {
+        const sbe = await getStrictBoundaryEngine();
+        const sealed = sbe.analyzeAndSealMotif(state.grid, state.ends, state.picks, state.boundaryMode, state.maxCloseGap);
+        workingGrid = sealed.outlineBinary;
+      }
+      const res = eng.applySeriesPatternToInput(workingGrid, state.ends, state.picks, mode, {
+        satinEnd,
+        moveNumber,
+        maxFloat,
+        pickOrigin: state.pickOrigin,
+      });
+      state.grid = res.flatBuffer;
+      const rleBox = $("onepxSeriesRleBox");
+      if (rleBox) {
+        const firstLine = String(res.rleText || "").split("\n")[0] || "";
+        rleBox.textContent = `${firstLine.slice(0, 72)} · MaxFloat ↑${res.stats.maxFloatUp}/↓${res.stats.maxFloatDown} (${res.stats.densityPct}%)`;
+      }
+      const data = await apiJson(`/api/onepx/project/${state.projectId}/edit`, "POST", {
+        grid_b64: encodeBase64Bytes(state.grid),
+        push_undo: true,
+        validate: true,
+      });
+      applyProjectResponse(data, false);
+    }
+    $("btnOnepxApplySeries")?.addEventListener("click", () => applyNumberSeriesPattern(null));
+    $("btnOnepxGenMedallion")?.addEventListener("click", () => applyNumberSeriesPattern("compose_medallion"));
+
     // Fix Errors tab (Item 5)
     $("btnOnepxPrevIssue")?.addEventListener("click", () => selectIssueByIndex(state.activeIssueIdx - 1));
     $("btnOnepxNextIssue")?.addEventListener("click", () => selectIssueByIndex(state.activeIssueIdx + 1));
@@ -2650,6 +2973,13 @@
     zoomToIssue,
     selectIssueByIndex,
     importFile,
+    importDottedFile,
+    reconvertProjectAsDotted,
+    enforceStrictBoundaryAction,
+    autoCloseAndFillTestAction,
+    validateWatertightAction,
+    exportFormat,
+    onNativeSaved,
     applyProjectResponse,
     getTransform,
     verifyNumberingAlignment,

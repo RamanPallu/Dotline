@@ -68,10 +68,15 @@ const state = {
   punchSourceMode: "upload", // "upload" | "project"
   punchViewTab: "single",    // "single" | "compare"
   punchInkColor: "#111315",
+  punchDotConnectivity: 8,
   punchGrid: null,
   punchWidth: 600,
   punchHeight: 300,
   punchDiag: null,
+  punchPreviewSeq: 0,
+  punchPreviewDirty: false,
+  punchPreviewPromise: null,
+  punchTransferKey: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -519,6 +524,10 @@ function handleUploadResponse(res) {
   setupPanZoom?.resetToFit();
   punchPanZoom?.resetToFit();
   punchOrigPanZoom?.resetToFit();
+  state.punchGrid = null;
+  state.punchDiag = null;
+  state.punchPreviewDirty = false;
+  state.punchTransferKey = null;
 
   $("stepBtnSetup").disabled = false;
   $("stepBtnPunchCard").disabled = false;
@@ -1642,6 +1651,8 @@ function syncPunchDimensionsFromPreset() {
 let punchDebounce = null;
 function schedulePunchPreview() {
   clearTimeout(punchDebounce);
+  state.punchPreviewDirty = true;
+  state.punchTransferKey = null;
   punchDebounce = setTimeout(refreshPunchCardPreview, 160);
 }
 
@@ -1650,6 +1661,10 @@ const punchOffCtx = punchOffCanvas.getContext("2d");
 
 function enterPunchCardMode(mode = "upload") {
   state.punchSourceMode = mode;
+  state.punchGrid = null;
+  state.punchDiag = null;
+  state.punchPreviewDirty = true;
+  state.punchTransferKey = null;
   $("stepBtnPunchCard").disabled = false;
   const src = getPunchSourceAspect();
   if (src.orig) {
@@ -1682,6 +1697,10 @@ function buildPunchPayload() {
     shape_fit_strength: parseInt($("rngPunchShapeFit").value, 10) / 100,
     mirror_axis: $("punchMirrorAxis")?.value || "none",
     fill_closed_motifs: dotMode === "silhouette_cuts",
+    polish_dotted: Boolean($("chkPunchPolishDotted")?.checked),
+    dot_smooth_strength: (parseInt($("rngPunchDotSmooth")?.value || "45", 10)) / 100,
+    strip_l_corners: Boolean($("chkPunchStripLCorners")?.checked ?? true),
+    dot_connectivity: state.punchDotConnectivity || 8,
     match_cloth_shape: $("chkPunchMatchCloth").checked,
     ink_color: state.punchInkColor,
     loom: getPunchLoom(),
@@ -1717,28 +1736,56 @@ function rebuildPunchBuffer() {
 
 async function refreshPunchCardPreview() {
   const payload = buildPunchPayload();
-  if (!payload.upload_id && !payload.project_id) return;
+  if (!payload.upload_id && !payload.project_id) return false;
+  const seq = ++state.punchPreviewSeq;
   $("punchDimBadge").textContent = "Tracing & fitting shapes…";
-  try {
-    const res = await apiJson("/api/punch-card/preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    state.punchWidth = res.width;
-    state.punchHeight = res.height;
-    state.punchGrid = b64ToUint8(res.grid_b64);
-    state.punchDiag = res.diagnostics;
-    const d = res.diagnostics;
-    $("punchDimBadge").textContent = `${res.width} × ${res.height} Hooks · ${d.punched_dots.toLocaleString()} Dots (${d.punch_density_pct}%)`;
-    $("punchShapeFitReport").textContent = payload.auto_shape_fit
-      ? `AI Shape Fit: ${d.gaps_bridged} gaps healed · ${d.shapes_refined} curves smoothed`
-      : "AI Shape Fit off (raw traced skeleton).";
-    rebuildPunchBuffer();
-    punchPanZoom?.onContentChanged();
-  } catch (err) {
-    $("punchDimBadge").textContent = err.message || "Preview error";
-  }
+  const task = (async () => {
+    try {
+      const res = await apiJson("/api/punch-card/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (seq !== state.punchPreviewSeq) return false;
+      state.punchWidth = res.width;
+      state.punchHeight = res.height;
+      state.punchGrid = b64ToUint8(res.grid_b64);
+      state.punchDiag = res.diagnostics;
+      state.punchPreviewDirty = false;
+      const d = res.diagnostics;
+      $("punchDimBadge").textContent = `${res.width} × ${res.height} Hooks · ${d.punched_dots.toLocaleString()} Dots (${d.punch_density_pct}%)`;
+      $("punchShapeFitReport").textContent = payload.auto_shape_fit
+        ? `AI Shape Fit: ${d.gaps_bridged} gaps healed · ${d.shapes_refined} curves smoothed`
+        : "AI Shape Fit off (raw traced skeleton).";
+      const polishReportEl = $("punchPolishReport");
+      if (polishReportEl) {
+        if (d.polish_warning) {
+          polishReportEl.textContent = `⚠ ${d.polish_warning} (fell back to normal sketch mode)`;
+        } else if (d.polish_dotted && d.polish_report) {
+          const pr = d.polish_report;
+          polishReportEl.textContent =
+            `Polished ${pr.original_dots} dots → ${pr.smooth_1px_cells} 1-px cells · ` +
+            `2×2: ${pr.blocks_2x2} · Deg>2: ${pr.non_junction_thick_pixels} (stripped ${pr.l_corners_removed}) · Merges: ${pr.strokes_merged}`;
+        } else {
+          polishReportEl.textContent = "Enable for dotted BMP/PNG designs to strip L-corners & avoid 2-px clumps.";
+        }
+      }
+      rebuildPunchBuffer();
+      punchPanZoom?.onContentChanged();
+      return true;
+    } catch (err) {
+      if (seq === state.punchPreviewSeq) {
+        $("punchDimBadge").textContent = err.message || "Preview error";
+      }
+      return false;
+    } finally {
+      if (state.punchPreviewPromise === task) {
+        state.punchPreviewPromise = null;
+      }
+    }
+  })();
+  state.punchPreviewPromise = task;
+  return task;
 }
 
 function renderPunchCardCanvas() {
@@ -1844,31 +1891,63 @@ async function convertAndExportPunchCard(formatId, openInStudio = false) {
 
 async function openPunchInOnePxCAD() {
   const payload = buildPunchPayload();
-  if (!payload.upload_id && !payload.project_id) return;
-  if (!state.punchGrid) {
-    await refreshPunchCardPreview();
-    if (!state.punchGrid) return;
+  if (!payload.upload_id && !payload.project_id) {
+    showToast("Upload or load a design first.");
+    return false;
   }
-  const u8b64 = btoa(String.fromCharCode.apply(null, state.punchGrid));
-  const data = await apiJson("/api/onepx/from-grid", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      width: state.punchWidth,
-      height: state.punchHeight,
-      grid_b64: u8b64,
-      name: `${state.uploadInfo?.filename?.replace(/\.[^.]+$/, "") || "SingleLine"}_1Px`,
-      mirror_mode: payload.mirror_axis && payload.mirror_axis !== "none" ? payload.mirror_axis : "none",
-      calibration: {
-        epi: payload.loom?.epi || 100,
-        ppi: payload.loom?.ppi || 100,
-        total_hooks: Math.max(400, state.punchWidth),
-      },
-    }),
-  });
-  window.DotlineOnePx?.applyProjectResponse(data, true);
-  setStep("onepx");
-  showToast("Single-Line design loaded in 1-Px CAD Studio (Bezier + Mirror + Gaps)!");
+  const btn = $("btnPunchOpenOnePx");
+  const origLabel = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Opening in CAD 1/2/3-Px & Hooks…";
+  }
+  try {
+    clearTimeout(punchDebounce);
+    if (state.punchPreviewPromise) {
+      await state.punchPreviewPromise;
+    }
+    if (!state.punchGrid || state.punchPreviewDirty) {
+      await refreshPunchCardPreview();
+    }
+    if (!state.punchGrid) {
+      showToast("Could not build Punch Card grid for this image.");
+      return false;
+    }
+    const u8b64 = uint8ToB64(state.punchGrid);
+    const data = await apiJson("/api/onepx/from-grid", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        width: state.punchWidth,
+        height: state.punchHeight,
+        grid_b64: u8b64,
+        name: `${state.uploadInfo?.filename?.replace(/\.[^.]+$/, "") || "SingleLine"}_1Px`,
+        mirror_mode: payload.mirror_axis && payload.mirror_axis !== "none" ? payload.mirror_axis : "none",
+        calibration: {
+          epi: payload.loom?.epi || 100,
+          ppi: payload.loom?.ppi || 100,
+          total_hooks: Math.max(400, state.punchWidth),
+        },
+      }),
+    });
+    state.punchTransferKey = `${state.punchSourceMode}:${payload.upload_id || payload.project_id}`;
+    window.DotlineOnePx?.init?.();
+    window.DotlineOnePx?.applyProjectResponse?.(data, false);
+    setStep("onepx");
+    window.DotlineOnePx?.fit?.();
+    requestAnimationFrame(() => window.DotlineOnePx?.fit?.());
+    showToast("Single-Line design loaded in CAD 1/2/3-Px & Hooks!");
+    return true;
+  } catch (err) {
+    state.punchTransferKey = null;
+    showToast(`Failed to open in CAD 1/2/3-Px & Hooks: ${err.message || err}`);
+    return false;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      if (origLabel) btn.textContent = origLabel;
+    }
+  }
 }
 
 /* ==================== EXPORT MODAL & DOWNLOAD ==================== */
@@ -2027,12 +2106,8 @@ function bindEvents() {
       if (state.punchViewTab === "compare") punchOrigPanZoom?.onVisible();
     }
     if ($("viewOnePx").classList.contains("active") && window.DotlineOnePx) {
-    return {
-      zoomIn: () => window.DotlineOnePx.zoomIn(),
-      zoomOut: () => window.DotlineOnePx.zoomOut(),
-      fit: () => window.DotlineOnePx.fit(),
-    };
-  }
+      window.DotlineOnePx.render();
+    }
   if ($("viewStudio").classList.contains("active")) {
       resizeCanvasViewport();
       renderStudio();
@@ -2046,7 +2121,16 @@ function bindEvents() {
   $("stepBtnSetup").addEventListener("click", () => !($("stepBtnSetup").disabled) && setStep("setup"));
   $("stepBtnPunchCard").addEventListener("click", () => !($("stepBtnPunchCard").disabled) && setStep("punchcard"));
   $("stepBtnStudio").addEventListener("click", () => !($("stepBtnStudio").disabled) && setStep("studio"));
-  $("stepBtnOnePx").addEventListener("click", () => setStep("onepx"));
+  $("stepBtnOnePx").addEventListener("click", async () => {
+    if ($("viewPunchCard").classList.contains("active") && (state.uploadId || state.project)) {
+      const srcKey = `${state.punchSourceMode}:${state.uploadId || state.project?.project_id}`;
+      if (state.punchTransferKey !== srcKey) {
+        await openPunchInOnePxCAD();
+        return;
+      }
+    }
+    setStep("onepx");
+  });
 
   // File Drop & Browse
   $("btnBrowseFile").addEventListener("click", () => {
@@ -2111,6 +2195,30 @@ function bindEvents() {
   $("chkPunchAutoShapeFit").addEventListener("change", (e) => {
     $("punchShapeFitControls").classList.toggle("hidden", !e.target.checked);
     schedulePunchPreview();
+  });
+  $("chkPunchPolishDotted")?.addEventListener("change", schedulePunchPreview);
+  $("chkPunchStripLCorners")?.addEventListener("change", schedulePunchPreview);
+  $("rngPunchDotSmooth")?.addEventListener("input", (e) => {
+    if ($("valPunchDotSmooth")) $("valPunchDotSmooth").textContent = `${e.target.value}%`;
+    schedulePunchPreview();
+  });
+  $("punchDotConnGroup")?.addEventListener("click", (e) => {
+    const b = e.target.closest(".seg-btn");
+    if (!b) return;
+    state.punchDotConnectivity = parseInt(b.dataset.pconn || "8", 10) === 4 ? 4 : 8;
+    setActiveSegmented($("punchDotConnGroup"), "pconn", String(state.punchDotConnectivity));
+    schedulePunchPreview();
+  });
+  $("btnPunchPolishDotted")?.addEventListener("click", () => {
+    if ($("chkPunchPolishDotted")) $("chkPunchPolishDotted").checked = true;
+    const contRadio = document.querySelector('input[name="punchDotMode"][value="continuous"]');
+    if (contRadio) {
+      contRadio.checked = true;
+      document.querySelectorAll('input[name="punchDotMode"]').forEach((r) => {
+        r.closest(".method-card")?.classList.toggle("active", r.checked);
+      });
+    }
+    refreshPunchCardPreview();
   });
   $("rngPunchMaxGap").addEventListener("input", (e) => {
     $("valPunchMaxGap").textContent = `${e.target.value} px`;

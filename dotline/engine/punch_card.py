@@ -159,6 +159,10 @@ def extract_single_line_punch_card(
     shape_fit_strength: float = 0.65,  # 0.0..1.0 smooth curve & circle/line fitting
     mirror_axis: str = "none",         # "none" | "h" | "v" | "quad"
     fill_closed_motifs: bool = False,  # convert enclosed 1-px outline regions to solid fills + 1-px cuts
+    polish_dotted: bool = False,       # reconstruct 1-on/1-off or micro-dotted input into smooth 1-px line
+    dot_smooth_strength: float = 0.45, # 0.0..1.0 Laplacian curve relaxation strength
+    strip_l_corners: bool = True,      # remove redundant 90-deg L-corners & 2x2 clumps
+    dot_connectivity: int = 8,         # 8 (thinnest) | 4 (CAD flood-seal)
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Convert a drawing/photo into a binary 1-cell single-line Jacquard punch card grid.
 
@@ -183,92 +187,111 @@ def extract_single_line_punch_card(
     clarity_c = float(np.clip(clarity, 0.0, 1.0))
     clean_c = float(np.clip(cleanliness, 0.0, 1.0))
 
-    # Work at super-sampled resolution (>= target and >= 2x small inputs) so narrow gaps stay open
-    work_w = max(tw, min(1800, src_w * 2))
-    work_h = max(th, int(round(work_w * (th / tw))))
-    if work_w != src_w or work_h != src_h:
-        interp = cv2.INTER_LANCZOS4 if work_w >= src_w else cv2.INTER_AREA
-        work_gray = cv2.resize(gray, (work_w, work_h), interpolation=interp)
-    else:
-        work_gray = gray.copy()
-
-    # 1. Gentle edge-preserving denoising to calm paper fiber grain without blurring lines
-    sigma_c = 14 + clean_c * 22
-    smooth = cv2.bilateralFilter(work_gray, d=5, sigmaColor=sigma_c, sigmaSpace=4)
-
-    # 2. Normalize uneven paper illumination
-    bg_radius = max(9, min(work_w, work_h) // 18)
-    norm_paper = _normalize_paper_lighting(smooth, radius_px=bg_radius)
-
-    # 3. Extract dark ink strokes cleanly using local ridge contrast + adaptive threshold
-    # Compute local background minus normalized ink (pure ink depth)
-    local_k = max(9, (min(work_w, work_h) // 32) | 1)
-    local_bg = cv2.GaussianBlur(norm_paper.astype(np.float32), (local_k, local_k), local_k * 0.4)
-    ink_depth = np.clip(local_bg - norm_paper.astype(np.float32), 0, 255)
-
-    # Adaptive threshold captures crisp stroke centers
-    c_val = int(16 - clarity_c * 11) if not reduce_hatching else int(24 - clarity_c * 10)
-    adapt = cv2.adaptiveThreshold(
-        norm_paper,
-        255,
-        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-        cv2.THRESH_BINARY_INV,
-        blockSize=local_k,
-        C=max(3, c_val),
-    )
-
-    # Global dark-ink threshold protects solid dark centers and filters faint paper streaks
-    depth_cutoff = (34.0 - clarity_c * 20.0) if not reduce_hatching else (52.0 - clarity_c * 18.0)
-    dark_global = (norm_paper < (208 if not reduce_hatching else 172)).astype(np.uint8) * 255
-    strong_ink = ((ink_depth >= depth_cutoff) & (norm_paper < 228)).astype(np.uint8) * 255
-
-    raw_ink = cv2.bitwise_and(adapt, dark_global)
-    raw_ink = cv2.bitwise_or(raw_ink, strong_ink)
-
-    # 4. Suppress tiny paper speckles at working resolution
-    min_work_area = max(3, int(3 + clean_c * (max(work_w, work_h) * 0.018)))
-    num_l, labels, stats, _ = cv2.connectedComponentsWithStats((raw_ink > 0).astype(np.uint8), connectivity=8)
-    if num_l > 1:
-        keep = stats[:, cv2.CC_STAT_AREA] >= min_work_area
-        keep[0] = False
-        raw_ink = np.where(keep[labels], np.uint8(255), np.uint8(0))
-
-    # 5. Thin to 1-px skeleton at working resolution OR project cleanly to target card size
-    if work_w == tw and work_h == th:
-        skel = thin_binary_mask(raw_ink > 0, heal_gaps=False, prune_spurs=1, min_component_size=2)
-        target_norm_paper = norm_paper
-    else:
-        # Thin at working resolution first so dense strokes separate cleanly, then project to card grid
-        work_skel = thin_binary_mask(raw_ink > 0, heal_gaps=False, prune_spurs=1, min_component_size=2)
-        ys, xs = np.nonzero(work_skel)
-        if ys.size == 0:
-            skel = np.zeros((th, tw), dtype=bool)
-        else:
-            ty = np.clip(np.round(ys * (th - 1) / max(1, work_h - 1)).astype(np.int32), 0, th - 1)
-            tx = np.clip(np.round(xs * (tw - 1) / max(1, work_w - 1)).astype(np.int32), 0, tw - 1)
-            proj = np.zeros((th, tw), dtype=bool)
-            proj[ty, tx] = True
-            # Re-thin cleanly to strict 1-px graph cells at target Jacquard card dimensions
-            skel = thin_binary_mask(proj, heal_gaps=False, prune_spurs=1, min_component_size=1)
-        target_norm_paper = cv2.resize(norm_paper, (tw, th), interpolation=cv2.INTER_AREA)
-
-    # 6. AI/ML Gap-Healing & Geometric Shape Fitting (Single-Line Punch Card specific)
     gaps_bridged = 0
     shapes_refined = 0
     shape_model_id = "none"
-    if auto_shape_fit and np.any(skel):
-        fit_cfg = ShapeFitConfig(
-            enabled=True,
-            max_gap_px=max(2, int(max_gap_px)),
-            fit_strength=float(np.clip(shape_fit_strength, 0.0, 1.0)),
-            snap_circles=True,
-            snap_lines=True,
+    polish_report: Dict[str, Any] | None = None
+    polish_warning: str | None = None
+    used_polish = False
+
+    if polish_dotted:
+        from dotline.onepx.dot2line import polish_dotted_to_smooth_1px
+
+        p_res = polish_dotted_to_smooth_1px(
+            gray,
+            target_width=tw,
+            target_height=th,
+            smooth_strength=float(np.clip(dot_smooth_strength, 0.0, 1.0)),
+            strip_l_corners=bool(strip_l_corners),
+            connectivity=4 if int(dot_connectivity) == 4 else 8,
         )
-        fit_res = _DEFAULT_SHAPE_FITTER.fit(skel, norm_paper=target_norm_paper, config=fit_cfg)
-        skel = fit_res.skeleton
-        gaps_bridged = fit_res.gaps_bridged
-        shapes_refined = fit_res.shapes_refined
-        shape_model_id = fit_res.model_id
+        if p_res.get("ok"):
+            skel = p_res["grid"] > 0
+            polish_report = p_res["report"]
+            shape_model_id = "dot2line_polish_1px"
+            used_polish = True
+        else:
+            polish_warning = str(p_res.get("warning") or "Not a dotted line input.")
+
+    if not used_polish:
+        # Work at super-sampled resolution (>= target and >= 2x small inputs) so narrow gaps stay open
+        work_w = max(tw, min(1800, src_w * 2))
+        work_h = max(th, int(round(work_w * (th / tw))))
+        if work_w != src_w or work_h != src_h:
+            interp = cv2.INTER_LANCZOS4 if work_w >= src_w else cv2.INTER_AREA
+            work_gray = cv2.resize(gray, (work_w, work_h), interpolation=interp)
+        else:
+            work_gray = gray.copy()
+
+        # 1. Gentle edge-preserving denoising to calm paper fiber grain without blurring lines
+        sigma_c = 14 + clean_c * 22
+        smooth = cv2.bilateralFilter(work_gray, d=5, sigmaColor=sigma_c, sigmaSpace=4)
+
+        # 2. Normalize uneven paper illumination
+        bg_radius = max(9, min(work_w, work_h) // 18)
+        norm_paper = _normalize_paper_lighting(smooth, radius_px=bg_radius)
+
+        # 3. Extract dark ink strokes cleanly using local ridge contrast + adaptive threshold
+        local_k = max(9, (min(work_w, work_h) // 32) | 1)
+        local_bg = cv2.GaussianBlur(norm_paper.astype(np.float32), (local_k, local_k), local_k * 0.4)
+        ink_depth = np.clip(local_bg - norm_paper.astype(np.float32), 0, 255)
+
+        c_val = int(16 - clarity_c * 11) if not reduce_hatching else int(24 - clarity_c * 10)
+        adapt = cv2.adaptiveThreshold(
+            norm_paper,
+            255,
+            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY_INV,
+            blockSize=local_k,
+            C=max(3, c_val),
+        )
+
+        depth_cutoff = (34.0 - clarity_c * 20.0) if not reduce_hatching else (52.0 - clarity_c * 18.0)
+        dark_global = (norm_paper < (208 if not reduce_hatching else 172)).astype(np.uint8) * 255
+        strong_ink = ((ink_depth >= depth_cutoff) & (norm_paper < 228)).astype(np.uint8) * 255
+
+        raw_ink = cv2.bitwise_and(adapt, dark_global)
+        raw_ink = cv2.bitwise_or(raw_ink, strong_ink)
+
+        # 4. Suppress tiny paper speckles at working resolution
+        min_work_area = max(3, int(3 + clean_c * (max(work_w, work_h) * 0.018)))
+        num_l, labels, stats, _ = cv2.connectedComponentsWithStats((raw_ink > 0).astype(np.uint8), connectivity=8)
+        if num_l > 1:
+            keep = stats[:, cv2.CC_STAT_AREA] >= min_work_area
+            keep[0] = False
+            raw_ink = np.where(keep[labels], np.uint8(255), np.uint8(0))
+
+        # 5. Thin to 1-px skeleton at working resolution OR project cleanly to target card size
+        if work_w == tw and work_h == th:
+            skel = thin_binary_mask(raw_ink > 0, heal_gaps=False, prune_spurs=1, min_component_size=2)
+            target_norm_paper = norm_paper
+        else:
+            work_skel = thin_binary_mask(raw_ink > 0, heal_gaps=False, prune_spurs=1, min_component_size=2)
+            ys, xs = np.nonzero(work_skel)
+            if ys.size == 0:
+                skel = np.zeros((th, tw), dtype=bool)
+            else:
+                ty = np.clip(np.round(ys * (th - 1) / max(1, work_h - 1)).astype(np.int32), 0, th - 1)
+                tx = np.clip(np.round(xs * (tw - 1) / max(1, work_w - 1)).astype(np.int32), 0, tw - 1)
+                proj = np.zeros((th, tw), dtype=bool)
+                proj[ty, tx] = True
+                skel = thin_binary_mask(proj, heal_gaps=False, prune_spurs=1, min_component_size=1)
+            target_norm_paper = cv2.resize(norm_paper, (tw, th), interpolation=cv2.INTER_AREA)
+
+        # 6. AI/ML Gap-Healing & Geometric Shape Fitting (Single-Line Punch Card specific)
+        if auto_shape_fit and np.any(skel):
+            fit_cfg = ShapeFitConfig(
+                enabled=True,
+                max_gap_px=max(2, int(max_gap_px)),
+                fit_strength=float(np.clip(shape_fit_strength, 0.0, 1.0)),
+                snap_circles=True,
+                snap_lines=True,
+            )
+            fit_res = _DEFAULT_SHAPE_FITTER.fit(skel, norm_paper=target_norm_paper, config=fit_cfg)
+            skel = fit_res.skeleton
+            gaps_bridged = fit_res.gaps_bridged
+            shapes_refined = fit_res.shapes_refined
+            shape_model_id = fit_res.model_id
 
     if mirror_axis in ("h", "v", "quad") and np.any(skel):
         skel = enforce_mirror_symmetry(skel, axis=mirror_axis)
@@ -303,6 +326,9 @@ def extract_single_line_punch_card(
         "shape_model_id": shape_model_id,
         "mirror_axis": mirror_axis,
         "fill_closed_motifs": bool(fill_closed_motifs or dot_mode == "silhouette_cuts"),
+        "polish_dotted": used_polish,
+        "polish_report": polish_report,
+        "polish_warning": polish_warning,
     }
 
 
@@ -323,6 +349,10 @@ def build_punch_card_project(
     shape_fit_strength: float = 0.65,
     mirror_axis: str = "none",
     fill_closed_motifs: bool = False,
+    polish_dotted: bool = False,
+    dot_smooth_strength: float = 0.45,
+    strip_l_corners: bool = True,
+    dot_connectivity: int = 8,
 ) -> Tuple[DotlineProject, Dict[str, Any]]:
     """Build a binary Single-Line CAD Punch Card DotlineProject."""
     grid, diag = extract_single_line_punch_card(
@@ -339,6 +369,10 @@ def build_punch_card_project(
         shape_fit_strength=shape_fit_strength,
         mirror_axis=mirror_axis,
         fill_closed_motifs=fill_closed_motifs,
+        polish_dotted=polish_dotted,
+        dot_smooth_strength=dot_smooth_strength,
+        strip_l_corners=strip_l_corners,
+        dot_connectivity=dot_connectivity,
     )
     palette = ["#FFFFFF", ink_color]
     updated_loom = LoomSpec(

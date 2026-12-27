@@ -168,26 +168,68 @@ static int FindFreePort(void) {
     }];
 }
 
-#pragma mark - WKScriptMessageHandler (Native File Save Dialog)
+#pragma mark - WKScriptMessageHandler (Direct Save to Downloads + Save Dialog)
+
+- (NSURL *)resolveDownloadsURL {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSURL *url = [fm URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
+    if (!url) {
+        url = [[NSURL fileURLWithPath:NSHomeDirectory()] URLByAppendingPathComponent:@"Downloads" isDirectory:YES];
+    }
+    [fm createDirectoryAtURL:url withIntermediateDirectories:YES attributes:nil error:nil];
+    return url;
+}
+
+- (void)openSavePanelWithData:(NSData *)data filename:(NSString *)filename directoryURL:(NSURL *)dirURL {
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.nameFieldStringValue = filename;
+    if (dirURL) panel.directoryURL = dirURL;
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
+        if (result == NSModalResponseOK && panel.URL) {
+            [data writeToURL:panel.URL atomically:YES];
+        }
+    }];
+}
 
 - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
     if (![message.body isKindOfClass:[NSDictionary class]]) return;
     NSDictionary *dict = (NSDictionary *)message.body;
-    if ([dict[@"action"] isEqualToString:@"saveFile"]) {
-        NSString *filename = dict[@"filename"] ?: @"dotline_export.bmp";
-        NSString *b64 = dict[@"data_b64"];
-        if (!b64) return;
-        NSData *data = [[NSData alloc] initWithBase64EncodedString:b64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
-        if (!data) return;
+    NSString *action = [dict[@"action"] isKindOfClass:[NSString class]] ? dict[@"action"] : @"";
+    if (![action isEqualToString:@"saveFile"] && ![action isEqualToString:@"saveToDownloads"]) return;
 
-        NSSavePanel *panel = [NSSavePanel savePanel];
-        panel.nameFieldStringValue = filename;
-        [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
-            if (result == NSModalResponseOK && panel.URL) {
-                [data writeToURL:panel.URL atomically:YES];
-            }
-        }];
+    NSString *rawName = [dict[@"filename"] isKindOfClass:[NSString class]] ? dict[@"filename"] : @"dotline_export.bmp";
+    NSString *safeName = [rawName lastPathComponent];
+    if (safeName.length == 0) safeName = @"dotline_export.bmp";
+
+    NSString *b64 = dict[@"data_b64"];
+    if (![b64 isKindOfClass:[NSString class]] || b64.length == 0) return;
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:b64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+    if (!data) return;
+
+    NSURL *downloadsDir = [self resolveDownloadsURL];
+    if ([action isEqualToString:@"saveToDownloads"]) {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *stem = [safeName stringByDeletingPathExtension];
+        NSString *ext = [safeName pathExtension];
+        NSURL *destURL = [downloadsDir URLByAppendingPathComponent:safeName];
+        for (NSInteger i = 1; i < 1000 && [fm fileExistsAtPath:destURL.path]; i++) {
+            NSString *candidate = ext.length > 0
+                ? [NSString stringWithFormat:@"%@ (%ld).%@", stem, (long)i, ext]
+                : [NSString stringWithFormat:@"%@ (%ld)", stem, (long)i];
+            destURL = [downloadsDir URLByAppendingPathComponent:candidate];
+        }
+
+        NSError *writeErr = nil;
+        if ([data writeToURL:destURL options:NSDataWritingAtomic error:&writeErr]) {
+            NSData *jsonName = [NSJSONSerialization dataWithJSONObject:@[destURL.lastPathComponent ?: safeName] options:0 error:nil];
+            NSString *arrLit = jsonName ? [[NSString alloc] initWithData:jsonName encoding:NSUTF8StringEncoding] : @"[]";
+            NSString *js = [NSString stringWithFormat:@"window.DotlineOnePx?.onNativeSaved?.((%@)[0]);", arrLit];
+            [self.webView evaluateJavaScript:js completionHandler:nil];
+            return;
+        }
     }
+
+    [self openSavePanelWithData:data filename:safeName directoryURL:downloadsDir];
 }
 
 @end

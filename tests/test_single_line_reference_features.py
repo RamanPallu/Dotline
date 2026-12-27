@@ -21,6 +21,7 @@ from dotline.onepx.editing import apply_manual_tool_action
 from dotline.server.app import create_app
 
 JSC_BIN = pathlib.Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc")
+APP_JS = pathlib.Path("/Users/ramana/.gemini/antigravity/scratch/dotline/dotline/ui/app.js")
 ONEPX_JS = pathlib.Path("/Users/ramana/.gemini/antigravity/scratch/dotline/dotline/ui/onepx/onepx.js")
 
 
@@ -277,6 +278,201 @@ class TestSingleLineReferenceFeatures(unittest.TestCase):
         res = subprocess.run([str(JSC_BIN), "-e", script], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         self.assertIn("JSC_BEZIER_MIRROR_OK", res.stdout)
+
+    def test_large_2000x1304_jpeg_punch_card_handoff_to_onepx_and_export(self) -> None:
+        h, w = 1304, 2000
+        img = np.full((h, w, 3), 255, dtype=np.uint8)
+        cv2.rectangle(img, (20, 20), (1980, 1280), (25, 25, 25), 3)
+        cv2.circle(img, (450, 650), 220, (20, 20, 20), 2)
+        buf = io.BytesIO()
+        Image.fromarray(img, mode="RGB").save(buf, format="JPEG", quality=90)
+
+        up = self.client.post(
+            "/api/upload",
+            data={"file": (io.BytesIO(buf.getvalue()), "saree_2000x1304.jpg")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(up.status_code, 200)
+        uid = up.get_json()["upload_id"]
+
+        pc = self.client.post(
+            "/api/punch-card/preview",
+            json={"upload_id": uid, "target_width": w, "target_height": h, "dot_mode": "dotted_2"},
+        )
+        self.assertEqual(pc.status_code, 200)
+        pc_data = pc.get_json()
+        self.assertEqual((pc_data["width"], pc_data["height"]), (w, h))
+
+        fg = self.client.post(
+            "/api/onepx/from-grid",
+            json={"width": w, "height": h, "grid_b64": pc_data["grid_b64"], "name": "saree_2000x1304_1Px"},
+        )
+        self.assertEqual(fg.status_code, 200)
+        fg_data = fg.get_json()
+        pid = fg_data["project"]["project_id"]
+        self.assertEqual((fg_data["project"]["ends"], fg_data["project"]["picks"]), (w, h))
+
+        for fmt in ("bmp_1bit", "tiff"):
+            exp = self.client.post(
+                f"/api/onepx/project/{pid}/export",
+                json={"format_id": fmt, "verify": True, "as_json": True},
+            )
+            self.assertEqual(exp.status_code, 200)
+            ver = exp.get_json()["verification"]
+            self.assertEqual((ver["width"], ver["height"]), (w, h))
+            self.assertLessEqual(ver["color_count"], 2)
+
+    @unittest.skipUnless(JSC_BIN.exists(), "JavaScriptCore jsc unavailable")
+    def test_js_punch_card_large_grid_redirects_to_onepx_without_stack_overflow(self) -> None:
+        app_src = APP_JS.read_text(encoding="utf-8").replace(
+            'window.addEventListener("DOMContentLoaded", init);', ""
+        )
+        harness = r"""
+const elements = {};
+function makeClassList() {
+  const set = new Set();
+  return {
+    add: (...cls) => cls.forEach(c => set.add(c)),
+    remove: (...cls) => cls.forEach(c => set.delete(c)),
+    toggle: (c, force) => {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c); return true;
+      }
+      if (force) set.add(c); else set.delete(c);
+      return !!force;
+    },
+    contains: (c) => set.has(c),
+  };
+}
+function makeCtx() {
+  return {
+    save() {}, restore() {}, scale() {}, fillRect() {}, clearRect() {}, drawImage() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, strokeRect() {}, setLineDash() {}, fillText() {},
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData() {},
+  };
+}
+function makeEl(id, tag = "div") {
+  const listeners = {};
+  const el = {
+    id, tagName: tag.toUpperCase(),
+    value: "", checked: true, disabled: false, innerHTML: "", textContent: "",
+    naturalWidth: 0, naturalHeight: 0, complete: true,
+    width: 300, height: 200, style: {}, dataset: {}, _src: "",
+    get src() { return this._src; },
+    set src(v) { this._src = v; if (tag === "img") { this.naturalWidth = 2000; this.naturalHeight = 1304; this.dispatch("load", {}); } },
+    getAttribute(k) { return k === "src" ? this._src : null; },
+    classList: makeClassList(),
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    dispatch(type, ev = {}) {
+      ev.target = ev.target || el;
+      ev.preventDefault = ev.preventDefault || (() => {});
+      ev.closest = ev.closest || (() => null);
+      for (const fn of (listeners[type] || [])) fn(ev);
+    },
+    click() { this.dispatch("click", {}); },
+    querySelectorAll() { return []; },
+    querySelector() { return null; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 900, height: 600 }; },
+    getContext() { return makeCtx(); },
+    toDataURL() { return "data:image/png;base64,AA=="; },
+    matches() { return false; },
+    focus() {}, remove() {},
+  };
+  if (["modalJaal", "modalExport", "modalResize", "punchOrigWrap"].includes(id)) el.classList.add("hidden");
+  return el;
+}
+const callOrder = [];
+let postedGridB64Len = 0;
+let failFromGrid = false;
+globalThis.window = globalThis;
+globalThis.devicePixelRatio = 1;
+globalThis.addEventListener = () => {};
+globalThis.document = {
+  getElementById(id) {
+    if (!elements[id]) elements[id] = makeEl(id, id.endsWith("Img") ? "img" : "div");
+    return elements[id];
+  },
+  createElement: (tag) => makeEl("anon_" + tag, tag),
+  querySelectorAll: () => [],
+  querySelector: () => null,
+  body: makeEl("body"),
+};
+globalThis.requestAnimationFrame = (fn) => fn();
+globalThis.setTimeout = () => 1;
+globalThis.clearTimeout = () => {};
+globalThis.atob = (b) => b === "LARGE_PUNCH" ? "\x01".repeat(2000 * 1304) : "";
+globalThis.btoa = (s) => "LEN_" + s.length;
+globalThis.URL = { createObjectURL: () => "blob:1", revokeObjectURL() {} };
+globalThis.DotlineOnePx = {
+  init() { callOrder.push("init"); },
+  onActivate() { callOrder.push("onActivate:" + $("viewOnePx").classList.contains("active")); },
+  applyProjectResponse(data, fitView) { callOrder.push("apply:" + fitView); },
+  fit() { callOrder.push("fit:" + $("viewOnePx").classList.contains("active")); },
+  render() {},
+};
+globalThis.fetch = async (url, opts = {}) => {
+  if (url === "/api/punch-card/preview") {
+    return {
+      ok: true,
+      json: async () => ({
+        width: 2000, height: 1304, grid_b64: "LARGE_PUNCH",
+        diagnostics: { punched_dots: 89000, punch_density_pct: 3.4, gaps_bridged: 10, shapes_refined: 5 },
+      }),
+    };
+  }
+  if (url === "/api/onepx/from-grid") {
+    if (failFromGrid) return { ok: false, json: async () => ({ error: "Simulated server failure" }) };
+    const body = JSON.parse(opts.body);
+    postedGridB64Len = body.grid_b64.length;
+    if (body.grid_b64 !== "LEN_2608000") throw new Error("Unexpected grid_b64: " + body.grid_b64);
+    return { ok: true, json: async () => ({ project: { project_id: "op1", ends: body.width, picks: body.height } }) };
+  }
+  return { ok: true, json: async () => ({ presets: [], palettes: [], formats: [], samples: [] }) };
+};
+"""
+        runner = r"""
+const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+(async () => {
+  await init();
+  state.uploadId = "u2000";
+  state.uploadInfo = { width: 2000, height: 1304, filename: "saree.jpg", original_b64: "data:image/png;base64,ORIG" };
+  $("punchHookPreset").value = "0";
+  enterPunchCardMode("upload");
+  await flush();
+
+  if (!state.punchGrid || state.punchGrid.length !== 2000 * 1304) throw new Error("Expected 2000x1304 punchGrid");
+  const ok = await openPunchInOnePxCAD();
+  if (!ok) throw new Error("openPunchInOnePxCAD returned false");
+  if (!$("viewOnePx").classList.contains("active")) throw new Error("viewOnePx not activated");
+  if (!$("stepBtnOnePx").classList.contains("active")) throw new Error("stepBtnOnePx not active");
+  if (postedGridB64Len <= 0) throw new Error("from-grid was not called");
+  if (!callOrder.includes("apply:false") || !callOrder.includes("onActivate:true") || !callOrder.includes("fit:true")) {
+    throw new Error("Unexpected call order: " + JSON.stringify(callOrder));
+  }
+
+  // Test clicking topbar stepBtnOnePx while on viewPunchCard transfers a new upload cleanly
+  enterPunchCardMode("upload");
+  await flush();
+  setStep("punchcard");
+  $("stepBtnOnePx").click();
+  await flush();
+  if (!$("viewOnePx").classList.contains("active")) throw new Error("stepBtnOnePx from punchcard did not activate viewOnePx");
+
+  // Test error handling does not leave button stuck disabled
+  setStep("punchcard");
+  failFromGrid = true;
+  const errOk = await openPunchInOnePxCAD();
+  if (errOk) throw new Error("Expected false on failed from-grid");
+  if ($("btnPunchOpenOnePx").disabled) throw new Error("btnPunchOpenOnePx remained disabled after error");
+
+  print("PUNCH_TO_ONEPX_LARGE_OK");
+})().catch(e => { print("FAIL:", e, e.stack); quit(1); });
+"""
+        proc = subprocess.run([str(JSC_BIN), "-e", harness + "\n" + app_src + "\n" + runner], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("PUNCH_TO_ONEPX_LARGE_OK", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -1,12 +1,16 @@
 """Tests for the dedicated Single-Line CAD Punch Card converter, AI shape fitter, and API."""
 
+import base64
 import io
+import pathlib
+import subprocess
 import unittest
 import numpy as np
 from PIL import Image, ImageDraw
 
 from dotline.ai.shape_fitter import ShapeFitConfig, SmartCurveShapeFitter
 from dotline.engine.punch_card import extract_single_line_punch_card
+from dotline.onepx.dot2line import polish_dotted_to_smooth_1px
 from dotline.server import create_app
 
 
@@ -124,6 +128,118 @@ class TestSingleLinePunchCard(unittest.TestCase):
             exp = client.post(f"/api/project/{pid}/export", json={"format_id": fmt, "as_json": True})
             self.assertEqual(exp.status_code, 200)
             self.assertGreater(exp.get_json()["size_bytes"], 50)
+
+    def test_polish_dotted_to_smooth_1px_in_punch_card(self):
+        h, w = 80, 100
+        dots = np.zeros((h, w), dtype=np.uint8)
+        # Dotted bend + L-corner micro-cluster
+        for x in (10, 12, 13, 15, 17, 19, 21, 22, 24):
+            dots[14, x] = 1
+        for y in (16, 18, 20, 22, 24):
+            dots[y, 24] = 1
+        # Parallel 2-px apart dotted lines (y=40 and y=42)
+        for x in range(12, 61, 2):
+            dots[40, x] = 1
+            dots[42, x] = 1
+        # Dotted circle center (74, 42) radius 14
+        for deg in range(0, 360, 12):
+            px = int(round(74 + 14 * np.cos(np.deg2rad(deg))))
+            py = int(round(42 + 14 * np.sin(np.deg2rad(deg))))
+            dots[py, px] = 1
+
+        # 1. Direct polish helper produces strict 1-px (max_line_width=1, 0 2x2, 0 thick clumps, parallel separate)
+        pol = polish_dotted_to_smooth_1px(
+            np.where(dots > 0, np.uint8(0), np.uint8(255)),
+            smooth_strength=0.45,
+            strip_l_corners=True,
+            connectivity=8,
+        )
+        self.assertTrue(pol["ok"], pol)
+        rep = pol["report"]
+        self.assertEqual(rep["blocks_2x2"], 0)
+        self.assertEqual(rep["non_junction_thick_pixels"], 0)
+        self.assertEqual(rep["max_line_width"], 1)
+        self.assertEqual(rep["strokes_merged"], 0)
+        self.assertFalse(np.any(pol["grid"][41, 12:61] > 0))
+
+        # 2. Through Flask Punch Card API (/api/upload -> /api/punch-card/preview -> /api/punch-card/convert)
+        app = create_app()
+        client = app.test_client()
+        bmp_buf = io.BytesIO()
+        Image.fromarray(np.where(dots > 0, np.uint8(0), np.uint8(255)), mode="L").convert("1").save(bmp_buf, format="BMP")
+        bmp_buf.seek(0)
+        up = client.post("/api/upload", data={"file": (bmp_buf, "dotted_test.bmp")}, content_type="multipart/form-data")
+        self.assertEqual(up.status_code, 200)
+        uid = up.get_json()["upload_id"]
+
+        # Exact size smooth 1-px continuous + 4-way check + scaled 120x96 check
+        prev = client.post(
+            "/api/punch-card/preview",
+            json={
+                "upload_id": uid,
+                "target_width": w,
+                "target_height": h,
+                "dot_mode": "continuous",
+                "polish_dotted": True,
+                "dot_smooth_strength": 0.45,
+                "strip_l_corners": True,
+                "dot_connectivity": 8,
+            },
+        )
+        self.assertEqual(prev.status_code, 200)
+        pdata = prev.get_json()
+        diag = pdata["diagnostics"]
+        self.assertTrue(diag["polish_dotted"])
+        self.assertIsNone(diag["polish_warning"])
+        self.assertEqual(diag["polish_report"]["blocks_2x2"], 0)
+        self.assertEqual(diag["polish_report"]["non_junction_thick_pixels"], 0)
+        self.assertEqual(diag["shape_model_id"], "dot2line_polish_1px")
+
+        prev_scaled = client.post(
+            "/api/punch-card/preview",
+            json={
+                "upload_id": uid,
+                "target_width": 120,
+                "target_height": 96,
+                "dot_mode": "continuous",
+                "polish_dotted": True,
+                "dot_connectivity": 4,
+            },
+        ).get_json()
+        self.assertEqual(prev_scaled["width"], 120)
+        self.assertEqual(prev_scaled["height"], 96)
+        self.assertEqual(prev_scaled["diagnostics"]["polish_report"]["blocks_2x2"], 0)
+
+        # Solid non-dotted sketch with polish_dotted=True gracefully falls back with clear warning
+        solid_buf = io.BytesIO()
+        Image.fromarray(self._make_dense_sketch_rgb()).save(solid_buf, format="PNG")
+        solid_buf.seek(0)
+        up_solid = client.post("/api/upload", data={"file": (solid_buf, "sketch.png")}, content_type="multipart/form-data")
+        suid = up_solid.get_json()["upload_id"]
+        prev_solid = client.post(
+            "/api/punch-card/preview",
+            json={"upload_id": suid, "fit_hooks": 400, "polish_dotted": True},
+        ).get_json()
+        self.assertFalse(prev_solid["diagnostics"]["polish_dotted"])
+        self.assertIsNotNone(prev_solid["diagnostics"]["polish_warning"])
+
+    def test_punch_card_polish_ui_placed_below_fit_to_jacquard(self):
+        root = pathlib.Path("/Users/ramana/.gemini/antigravity/scratch/dotline")
+        html = (root / "dotline" / "ui" / "index.html").read_text(encoding="utf-8")
+        pos_fit = html.index("2 · Fit to Jacquard CAD Card")
+        pos_polish = html.index("2b · Polish Dotted → Smooth 1-Px")
+        pos_shape = html.index("3 · AI Shape Fit &amp; Gap Heal")
+        self.assertLess(pos_fit, pos_polish)
+        self.assertLess(pos_polish, pos_shape)
+        for eid in (
+            "chkPunchPolishDotted",
+            "rngPunchDotSmooth",
+            "chkPunchStripLCorners",
+            "punchDotConnGroup",
+            "btnPunchPolishDotted",
+            "punchPolishReport",
+        ):
+            self.assertIn(eid, html)
 
 
 if __name__ == "__main__":

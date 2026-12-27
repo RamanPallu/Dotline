@@ -20,6 +20,7 @@ from dotline.onepx.calibration import (
     find_broken_seam_joins,
     render_woven_aspect_image,
 )
+from dotline.onepx.dot2line import convert_dotted_bytes_to_1px
 from dotline.onepx.editing import apply_manual_tool_action, cad_flood_fill_test
 from dotline.onepx.exporter import (
     export_all_sections_zip,
@@ -211,27 +212,30 @@ def create_from_grid():
     return jsonify(_encode_grid_response(proj, include_report=True, include_original=True))
 
 
-@onepx_bp.route("/import", methods=["POST"])
-def import_design():
+def _parse_upload_request() -> tuple[str, bytes | None, dict, dict, bool]:
+    """Parse multipart or JSON design upload payload cleanly."""
     filename = "design.png"
     raw_bytes: bytes | None = None
-    cal_data = {}
-    pipe_data = {}
+    cal_data: dict = {}
+    pipe_data: dict = {}
+    dot2line_flag = False
 
     if "file" in request.files:
+        import json
+
         f = request.files["file"]
         filename = f.filename or "upload.png"
         raw_bytes = f.read()
         if request.form.get("calibration"):
-            import json
             cal_data = json.loads(request.form["calibration"])
         if request.form.get("pipeline"):
-            import json
             pipe_data = json.loads(request.form["pipeline"])
+        dot2line_flag = str(request.form.get("dot2line", "")).lower() in ("1", "true", "yes")
     else:
         data = request.get_json(silent=True) or {}
         if "sample_id" in data:
             from dotline.samples import get_sample_bytes
+
             meta, raw_bytes = get_sample_bytes(data["sample_id"])
             filename = f"{meta['id']}.png"
         elif "data_b64" in data:
@@ -242,9 +246,113 @@ def import_design():
             filename = str(data.get("filename", "upload.png"))
         cal_data = data.get("calibration", {})
         pipe_data = data.get("pipeline", {})
+        dot2line_flag = bool(data.get("dot2line", False))
+
+    return filename, raw_bytes, cal_data, pipe_data, dot2line_flag
+
+
+def _create_dot2line_project(filename: str, raw_bytes: bytes, cal_data: dict, pipe_data: dict):
+    """Run strict 1-on/1-off dotted-to-1px converter and load result at locked WxH."""
+    res = convert_dotted_bytes_to_1px(raw_bytes)
+    if not res.get("ok"):
+        return (
+            jsonify(
+                {
+                    "error": res.get("warning", "Not a valid 1-on/1-off dotted image."),
+                    "warning": res.get("warning", ""),
+                    "dot2line_report": res.get("report"),
+                }
+            ),
+            422,
+        )
+
+    w = int(res["width"])
+    h = int(res["height"])
+    cal = OnePxCalibration.from_dict(cal_data)
+    cal.target_ends = w
+    cal.target_picks = h
+    cal.size_locked = True
+    cal.aspect_correction = False
+
+    pipe = PipelineConfig.from_dict(pipe_data)
+    pipe.line_mode = "centerline"
+    pipe.auto_line_mode = False
+    pipe.line_width = 1
+    pipe.connectivity = 8
+
+    ext = Path(filename).suffix.lower() or ".bmp"
+    stem = Path(filename).stem or "Dotted_1Px"
+    proj = OnePxProject(
+        name=stem,
+        grid=res["grid"],
+        calibration=cal,
+        pipeline=pipe,
+        original_bytes=raw_bytes,
+        original_filename=filename,
+        original_ext=ext,
+        original_width=w,
+        original_height=h,
+        auto_detected_mode="centerline",
+        vector_paths=[],
+    )
+    _store.put(proj)
+    payload = _encode_grid_response(proj, include_report=True, include_original=True)
+    payload["dot2line_report"] = res["report"]
+    return jsonify(payload)
+
+
+@onepx_bp.route("/dot2line", methods=["POST"])
+def dot2line_upload():
+    """Convert an uploaded 1-on/1-off dotted BMP/PNG/JPG into a strict 1-px OnePxProject at locked WxH."""
+    filename, raw_bytes, cal_data, pipe_data, _ = _parse_upload_request()
+    if not raw_bytes:
+        return jsonify({"error": "No dotted image file received."}), 400
+    try:
+        return _create_dot2line_project(filename, raw_bytes, cal_data, pipe_data)
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+
+
+@onepx_bp.route("/project/<project_id>/dot2line", methods=["POST"])
+def dot2line_reconvert_project(project_id: str):
+    """Re-convert the active project's original image using strict 1-on/1-off dotted reconstruction."""
+    proj = _store.get(project_id)
+    if not proj.original_bytes:
+        return jsonify({"error": "No original dotted artwork loaded on this project."}), 400
+    res = convert_dotted_bytes_to_1px(proj.original_bytes)
+    if not res.get("ok"):
+        return (
+            jsonify(
+                {
+                    "error": res.get("warning", "Not a valid 1-on/1-off dotted image."),
+                    "warning": res.get("warning", ""),
+                    "dot2line_report": res.get("report"),
+                }
+            ),
+            422,
+        )
+    proj.push_undo()
+    proj.calibration.target_ends = int(res["width"])
+    proj.calibration.target_picks = int(res["height"])
+    proj.calibration.size_locked = True
+    proj.pipeline.line_mode = "centerline"
+    proj.pipeline.line_width = 1
+    proj.pipeline.connectivity = 8
+    proj.grid = res["grid"]
+    payload = _encode_grid_response(proj, include_report=True, include_original=False)
+    payload["dot2line_report"] = res["report"]
+    return jsonify(payload)
+
+
+@onepx_bp.route("/import", methods=["POST"])
+def import_design():
+    filename, raw_bytes, cal_data, pipe_data, dot2line_flag = _parse_upload_request()
 
     if not raw_bytes:
         return jsonify({"error": "No design file received."}), 400
+
+    if dot2line_flag:
+        return _create_dot2line_project(filename, raw_bytes, cal_data, pipe_data)
 
     ext = Path(filename).suffix.lower() or ".png"
     stem = Path(filename).stem or "1Px_Design"
