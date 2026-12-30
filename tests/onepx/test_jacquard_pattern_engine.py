@@ -15,7 +15,7 @@ from PIL import Image
 from dotline.server.app import create_app
 
 JSC_BIN = pathlib.Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc")
-ENGINE_JS = pathlib.Path("/Users/ramana/.gemini/antigravity/scratch/dotline/dotline/ui/onepx/jacquardPatternEngine.js")
+ENGINE_JS = pathlib.Path(__file__).resolve().parents[2] / "dotline" / "ui" / "onepx" / "jacquardPatternEngine.js"
 
 
 def _encode_png(arr: np.ndarray) -> bytes:

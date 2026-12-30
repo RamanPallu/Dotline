@@ -21,8 +21,9 @@ from dotline.onepx.editing import apply_manual_tool_action
 from dotline.server.app import create_app
 
 JSC_BIN = pathlib.Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc")
-APP_JS = pathlib.Path("/Users/ramana/.gemini/antigravity/scratch/dotline/dotline/ui/app.js")
-ONEPX_JS = pathlib.Path("/Users/ramana/.gemini/antigravity/scratch/dotline/dotline/ui/onepx/onepx.js")
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+APP_JS = REPO_ROOT / "dotline" / "ui" / "app.js"
+ONEPX_JS = REPO_ROOT / "dotline" / "ui" / "onepx" / "onepx.js"
 
 
 def _encode_png(arr: np.ndarray) -> bytes:

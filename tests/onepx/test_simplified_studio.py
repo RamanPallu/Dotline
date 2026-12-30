@@ -18,7 +18,7 @@ from dotline.server.app import create_app
 
 
 JSC_BIN = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc")
-ONEPX_JS_PATH = Path("/Users/ramana/.gemini/antigravity/scratch/dotline/dotline/ui/onepx/onepx.js")
+ONEPX_JS_PATH = Path(__file__).resolve().parents[2] / "dotline" / "ui" / "onepx" / "onepx.js"
 
 
 def _encode_png(arr: np.ndarray) -> bytes:
@@ -286,9 +286,9 @@ class TestSimplifiedOnePxStudio(unittest.TestCase):
             raw = base64.b64decode(ex["data_b64"])
             self.assertTrue(raw.startswith(magic), f"{fmt} invalid header")
 
+    @unittest.skipUnless(JSC_BIN.exists(), "JavaScriptCore jsc unavailable")
     def test_t7_t8_js_rulers_cursor_pick_origin_and_click_error_zoom(self):
         """T7 & T8: JSC runtime test verifying bottom/top Pick numbers, bold 10/100 rulers, and issue click zoom."""
-        self.assertTrue(JSC_BIN.exists(), "JavaScriptCore test runner missing")
         script = f"""
         const recorded = {{ topTexts: [], leftTexts: [], gridWidths: [], coordsText: "", smoothed: [] }};
         const makeCtx = (tag) => ({{

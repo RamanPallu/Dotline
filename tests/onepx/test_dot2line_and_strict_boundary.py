@@ -16,7 +16,7 @@ from PIL import Image
 from dotline.onepx.dot2line import convert_dotted_bytes_to_1px
 from dotline.server.app import create_app
 
-REPO_ROOT = pathlib.Path("/Users/ramana/.gemini/antigravity/scratch/dotline")
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 STRICT_ENGINE_JS = REPO_ROOT / "dotline" / "ui" / "onepx" / "strictBoundaryEngine.js"
 PATTERN_ENGINE_JS = REPO_ROOT / "dotline" / "ui" / "onepx" / "jacquardPatternEngine.js"
 ONEPX_JS = REPO_ROOT / "dotline" / "ui" / "onepx" / "onepx.js"

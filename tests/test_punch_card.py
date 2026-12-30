@@ -224,7 +224,7 @@ class TestSingleLinePunchCard(unittest.TestCase):
         self.assertIsNotNone(prev_solid["diagnostics"]["polish_warning"])
 
     def test_punch_card_polish_ui_placed_below_fit_to_jacquard(self):
-        root = pathlib.Path("/Users/ramana/.gemini/antigravity/scratch/dotline")
+        root = pathlib.Path(__file__).resolve().parents[1]
         html = (root / "dotline" / "ui" / "index.html").read_text(encoding="utf-8")
         pos_fit = html.index("2 · Fit to Jacquard CAD Card")
         pos_polish = html.index("2b · Polish Dotted → Smooth 1-Px")

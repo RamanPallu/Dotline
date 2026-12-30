@@ -25,7 +25,7 @@ from dotline.server.app import create_app
 
 
 JSC_BIN = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc")
-ONEPX_JS_PATH = Path("/Users/ramana/.gemini/antigravity/scratch/dotline/dotline/ui/onepx/onepx.js")
+ONEPX_JS_PATH = Path(__file__).resolve().parents[2] / "dotline" / "ui" / "onepx" / "onepx.js"
 
 
 def _encode_png(arr: np.ndarray) -> bytes:
@@ -287,9 +287,9 @@ class TestV3SareeCadStudio(unittest.TestCase):
         g_rec = _decode_grid(rec_res["grid_b64"], w, h)
         self.assertGreater(int(np.count_nonzero(g_rec[95:125, 160:176])), 5)
 
+    @unittest.skipUnless(JSC_BIN.exists(), "JavaScriptCore jsc unavailable")
     def test_t3_t4_t5_cursor_zoom_anchor_1000_cells_retina_and_point_paper_ratio(self):
         """T3, T4, T5: Wheel zoom keeps cursor cell fixed, loupe works, 1000 cells match at 100/400/1600% & DPR=2, and EPI:PPI = 4:3."""
-        self.assertTrue(JSC_BIN.exists())
         harness = _make_jsc_harness()
         script = harness + """
         const api = globalThis.DotlineOnePx;
@@ -428,6 +428,7 @@ class TestV3SareeCadStudio(unittest.TestCase):
             res = self.client.post(f"/api/onepx/project/{pid}/edit", json={"action": {"tool": "pencil", "points": pt}, "validate": False}).get_json()
         self.assertGreaterEqual(res["project"]["undo_depth"], 200)
 
+    @unittest.skipUnless(JSC_BIN.exists(), "JavaScriptCore jsc unavailable")
     def test_t8_6000x20000_smooth_viewport_rendering_and_perf(self):
         """T8 (Z8): 6000x20000 design renders visible tiles under 60fps budget (~<16ms per frame) cleanly in JS."""
         harness = _make_jsc_harness()
