@@ -5,13 +5,14 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
+NATIVE_DLL = ROOT / "dotline" / "native" / "dl_core.dll"
 
 hidden_imports = collect_submodules("dotline")
 
 a = Analysis(
     [str(ROOT / "run_dotline.py")],
     pathex=[str(ROOT)],
-    binaries=[],
+    binaries=[(str(NATIVE_DLL), "dotline/native")] if NATIVE_DLL.exists() else [],
     datas=[
         (str(ROOT / "dotline" / "ui"), "dotline/ui"),
     ],

@@ -27,6 +27,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install . pyinstaller
 
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build native C engine
+        shell: cmd
+        run: |
+          cl /nologo /O2 /LD /std:c11 dotline/native/dl_core.c /Fe:dotline/native/dl_core.dll
+
       - name: Run unit tests
         run: |
           python -m unittest discover -s tests -v

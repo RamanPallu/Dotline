@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import platform
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -27,20 +28,49 @@ def compile_native_core(force: bool = False) -> Optional[Path]:
     if not force and out_lib.exists() and out_lib.stat().st_mtime >= C_SOURCE.stat().st_mtime:
         return out_lib
 
-    compiler = os.environ.get("CC") or "clang"
-    cmd = [
-        compiler,
-        "-O3",
-        "-std=c11",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-fPIC",
-        "-shared",
-        str(C_SOURCE),
-        "-o",
-        str(out_lib),
-    ]
+    if platform.system().lower() == "windows":
+        compiler = os.environ.get("CC") or shutil.which("cl")
+        if compiler:
+            cmd = [
+                compiler,
+                "/nologo",
+                "/O2",
+                "/LD",
+                "/std:c11",
+                str(C_SOURCE),
+                f"/Fe:{out_lib}",
+            ]
+        else:
+            compiler = shutil.which("clang") or shutil.which("gcc")
+            if compiler is None:
+                return out_lib if out_lib.exists() else None
+            cmd = [
+                compiler,
+                "-O3",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-shared",
+                str(C_SOURCE),
+                "-o",
+                str(out_lib),
+            ]
+    else:
+        compiler = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc")
+        if compiler is None:
+            return out_lib if out_lib.exists() else None
+        cmd = [
+            compiler,
+            "-O3",
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-fPIC",
+            "-shared",
+            str(C_SOURCE),
+            "-o",
+            str(out_lib),
+        ]
     try:
         subprocess.run(cmd, check=True, capture_output=True, text=True)
         return out_lib

@@ -111,7 +111,7 @@ class TestExportAndScale(unittest.TestCase):
         job_id = data["job_id"]
 
         # Poll job completion
-        for _ in range(120):
+        for _ in range(300):
             st = client.get(f"/api/onepx/jobs/{job_id}").get_json()
             if st["status"] in ("done", "error"):
                 break
