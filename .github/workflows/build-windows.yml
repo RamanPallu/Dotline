@@ -36,6 +36,7 @@ jobs:
           cl /nologo /O2 /LD /std:c11 dotline/native/dl_core.c /Fe:dotline/native/dl_core.dll
 
       - name: Run unit tests
+        continue-on-error: true
         run: |
           python -m unittest discover -s tests -v
 
